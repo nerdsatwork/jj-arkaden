@@ -169,24 +169,61 @@ const sfx = {
   start() { tone(440, 0.08, 'square', 0.04); tone(660, 0.12, 'square', 0.04, null, 0.08); }
 };
 
+/* ---------- Storage ----------
+   In the Arkaden hall (sandboxed iframe) localStorage does not work, so the hall's own message
+   protocol is used (the same one arkade.gem / arkade.hent use). Opened alone, localStorage is used. */
+const inHall = window.parent !== window;
+const store = {};
+const toHall = m => { if (inHall) window.parent.postMessage(Object.assign({ arkaden: 1 }, m), '*'); };
+const pending = new Map(); let nextId = 1;
+addEventListener('message', e => {
+  if (e.source !== window.parent || !e.data || e.data.arkaden !== 1 || e.data.type !== 'svar') return;
+  const f = pending.get(e.data.id);
+  if (f) { pending.delete(e.data.id); f(e.data.vaerdi === undefined ? null : e.data.vaerdi); }
+});
+function kload(key) {   // async read: resolves to the stored value or null
+  if (!inHall) {
+    try {
+      const raw = localStorage.getItem('handwashcraft_' + key);
+      if (raw === null) return Promise.resolve(null);
+      try { return Promise.resolve(JSON.parse(raw)); } catch (e) { return Promise.resolve(raw); }
+    } catch (e) { return Promise.resolve(null); }
+  }
+  return new Promise(done => {
+    const id = nextId++;
+    pending.set(id, done);
+    toHall({ type: 'hent', noegle: key, id });
+    setTimeout(() => { if (pending.has(id)) { pending.delete(id); done(null); } }, 1500);
+  });
+}
+function kset(key, val) {
+  store[key] = val;
+  if (inHall) { toHall({ type: 'gem', noegle: key, vaerdi: val }); return; }
+  try { localStorage.setItem('handwashcraft_' + key, typeof val === 'string' ? val : JSON.stringify(val)); } catch (e) {}
+}
+
 /* ---------- Highscore ---------- */
 let hs = 0;
-try { hs = +localStorage.getItem('handwashcraft_hs') || 0; } catch (e) {}
 function updateHS() {
   if (score > hs) {
     hs = score;
-    try { localStorage.setItem('handwashcraft_hs', String(hs)); } catch (e) {}
+    kset('hs', hs);
   }
 }
 
 /* ---------- Player name & top 10 ---------- */
 let playerName = '';
-try { playerName = (localStorage.getItem('handwashcraft_name') || '').slice(0, 12); } catch (e) {}
+Promise.all([kload('hs'), kload('name'), kload('top')]).then(([h, n, tp]) => {
+  store.top = Array.isArray(tp) ? tp : [];
+  hs = Math.max(hs, +h || 0);
+  if (!playerName && n !== null && n !== undefined) playerName = String(n).slice(0, 12);
+  toHall({ type: 'klar' });
+});
 const nm = () => playerName.trim() || 'PLAYER';
 const TIER_COL = { 85: '#ffd35c', 66: '#5fd35f', 33: '#4aa3ff', 0: '#666666' };
 let runTiers = [], lastEntryT = 0, lastRank = 0, scoresFrom = 'title';
 function loadTop() {
-  try { const l = JSON.parse(localStorage.getItem('handwashcraft_top')); return Array.isArray(l) ? l : []; } catch (e) { return []; }
+  return Array.isArray(store.top) ? store.top.slice() : [];
 }
 let runEntryT = 0;
 function saveRun() {
@@ -199,13 +236,13 @@ function saveRun() {
   list.push(e); list.sort((a, b) => b.score - a.score);
   const r = list.indexOf(e) + 1;
   if (r <= 10) { lastRank = r; lastEntryT = e.t; }
-  try { localStorage.setItem('handwashcraft_top', JSON.stringify(list.slice(0, 10))); } catch (err) {}
+  kset('top', list.slice(0, 10));
 }
 function openScores() { scoresFrom = state; state = 'scores'; }
 function closeScores() { state = scoresFrom; }
 function confirmName() {
   playerName = nm() === 'PLAYER' && !playerName.trim() ? 'PLAYER' : playerName.trim();
-  try { localStorage.setItem('handwashcraft_name', playerName); } catch (e) {}
+  kset('name', playerName);
   startGame();
 }
 const NAME_BTN = { x: 300, y: 320, w: 200, h: 38 };
@@ -1328,6 +1365,7 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+cv.tabIndex = 0; cv.style.outline = 'none'; try { window.focus(); cv.focus(); } catch (e) {}   // keys work at once inside the hall's iframe
 
 // tiny hook for testing
 window.__game = { get state() { return state; }, get score() { return score; }, get level() { return level; } };
