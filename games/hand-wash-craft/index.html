@@ -868,6 +868,7 @@ function drawHeads(who, cy, s) {
 function render() {
   ctx.imageSmoothingEnabled = false;
   ctx.clearRect(0, 0, cv.width, cv.height);
+  if (state === 'trailer') { renderTrailer(); return; }
   if (state === 'title') {
     drawScene(0.6);
     panel(60, 56, 680, 410);
@@ -880,7 +881,7 @@ function render() {
     L.push('SOAP    buy per level (start: 3 credits)');
     L.forEach((s, i) => txt(s, 270, 205 + i * 22, 13, i < 2 ? '#ffffff' : '#c8c8c8', 'left', false));
     txt('BEST: ' + hs, W / 2, 376, 20, '#ffd35c', 'center');
-    txt('H = top 10 highscores', W / 2, 398, 13, '#c8c8c8', 'center', false);
+    txt('H = top 10 highscores     T = trailer', W / 2, 398, 13, '#c8c8c8', 'center', false);
     txt('SECRET AREA - CAN YOU FIND IT?', W / 2, 418, 14, '#c58cff', 'center', false);
     if (blink()) txt('Click or press ENTER to start', W / 2, 442, 20, '#ffffff', 'center');
   } else if (state === 'intro') {
@@ -1147,6 +1148,108 @@ function render() {
   if (state === 'title') drawSponge();
 }
 
+/* ---------- Trailer (T on the title screen, or after a while of doing nothing) ---------- */
+const TR_CUTS = [0, 4, 10, 14, 19, 24, 28], TR_END = 31;
+let tt = 0, idleT = 0, trSaved = null, trScene = -1;
+function startTrailer() {
+  trSaved = items; tt = 0; trScene = -1; soapActive = 0; state = 'trailer';
+  const mk = (type, cx, cy) => { const T = TYPES[type]; return makeItem(type, Math.round(cx - T.cols * CS / 2), Math.round(cy - T.rows * CS / 2), 3); };
+  items = [mk('plate', 190, 230), mk('pan', 400, 340), mk('pot', 610, 230)];
+  particles = []; floaters = []; scrubbing = false; sp.x = W / 2; sp.y = 300;
+}
+function exitTrailer() { items = trSaved || []; trSaved = null; scrubbing = false; state = 'title'; idleT = 0; }
+function trailerScene() { let s = 0; for (let i = 0; i < TR_CUTS.length; i++) if (tt >= TR_CUTS[i]) s = i; return s; }
+function trailerClean(force) {
+  items.forEach((it, i) => {
+    if (it.done) return;
+    for (let r = 0; r < it.T.rows; r++) for (let c = 0; c < it.T.cols; c++) {
+      if (it.hp[r][c] <= 0) continue;
+      if (i === force || Math.hypot(it.x + c * CS + CS / 2 - sp.x, it.y + r * CS + CS / 2 - sp.y) < 26) { it.hp[r][c] = 0; it.dirty--; }
+    }
+    if (it.dirty <= 0) { it.done = true; it.flash = 0.7; sfx.done(); }
+  });
+}
+function updateTrailer(dt) {
+  tt += dt;
+  if (tt >= TR_END) { exitTrailer(); return; }
+  const s = trailerScene();
+  if (s !== trScene) { trScene = s; tone(440 + s * 110, 0.08, 'square', 0.03); tone(660 + s * 110, 0.12, 'square', 0.03, null, 0.08); }
+  scrubbing = false;
+  if (s === 1) {
+    const u = clamp((tt - TR_CUTS[1] - 0.3) / 5.2, 0, 0.999), k = Math.min(2, Math.floor(u * 3)), v = u * 3 - k, it = items[k];
+    scrubbing = true;
+    sp.x = it.x + it.w / 2 + Math.sin(v * 22) * (it.w * 0.45);
+    sp.y = it.y + it.h / 2 + Math.cos(v * 13) * (it.h * 0.4);
+    trailerClean(v > 0.9 ? k : -1);
+    if (Math.random() < 0.5) spawn(sp.x + rnd(-18, 18), sp.y + rnd(-10, 10), 1, ['rgba(255,255,255,.85)', '#bfe6ff'], -40);
+  } else if (s === 4) {
+    scrubbing = true; sp.x = 400 + Math.sin(tt * 2) * 160; sp.y = 300 + Math.cos(tt * 1.6) * 50;
+  }
+}
+function renderTrailer() {
+  const s = trailerScene(), a = TR_CUTS[s], b = s + 1 < TR_CUTS.length ? TR_CUTS[s + 1] : TR_END, lt = tt - a;
+  const dim = d => { ctx.fillStyle = `rgba(0,0,0,${d})`; ctx.fillRect(0, 0, W, H); };
+  if (s === 0 || s === 6) {
+    ctx.drawImage(bg, 0, 0, cv.width, cv.height); dim(0.6);
+    panel(60, 56, 680, 410);
+    txt('HAND WASH CRAFT', W / 2, 120, 54, '#7bd34a', 'center');
+    if (s === 0) {
+      drawDeadDishwasher(350, 190 + Math.round(Math.sin(tt * 3) * 3));
+      txt('The dishwasher is dead.', W / 2, 365, 18, '#ffffff', 'center');
+      if (lt > 1.6) txt('Long live the sponge!', W / 2, 405, 20, '#ffd35c', 'center');
+    } else {
+      txt('The dishwasher is dead. Long live the sponge!', W / 2, 190, 15, '#ffd35c', 'center');
+      drawHeads(['gma', 'mil', 'cuz'], 230, 6);
+      txt('4 levels, 3 soaps, 1 secret area.', W / 2, 340, 16, '#ffffff', 'center', false);
+      if (blink()) txt('Press any key to play', W / 2, 410, 20, '#ffffff', 'center');
+    }
+  } else if (s === 1) {
+    drawScene(0); drawFx(); drawSponge();
+    txt('SCRUB THE DIRT AWAY', W / 2, 32, 22, '#7bd34a', 'center');
+  } else if (s === 2) {
+    ctx.drawImage(bg, 0, 0, cv.width, cv.height); dim(0.6);
+    panel(110, 80, 580, 360);
+    txt('BUY SOAP. WASH FASTER.', W / 2, 118, 28, '#ffd35c', 'center');
+    SOAPS.forEach((sd, i) => {
+      if (lt < i * 0.5) return;
+      const x = 150 + i * 170, y = 160, bx = x + 62, by = y + 20;
+      ctx.fillStyle = '#111'; ctx.fillRect(x - 4, y - 4, 158, 218);
+      ctx.fillStyle = '#4a4a4a'; ctx.fillRect(x, y, 150, 210);
+      ctx.fillStyle = '#262626'; ctx.fillRect(x + 4, y + 4, 142, 202);
+      ctx.fillStyle = '#14181c'; ctx.fillRect(bx, by + 10, 26, 38);
+      ctx.fillStyle = sd.col; ctx.fillRect(bx + 2, by + 20, 22, 26);
+      ctx.fillStyle = '#e8e8e8'; ctx.fillRect(bx + 8, by + 4, 10, 8); ctx.fillStyle = '#fff'; ctx.fillRect(bx + 5, by + 26, 16, 8);
+      txt(sd.name, x + 75, y + 100, 14, sd.col, 'center');
+      txt(sd.label, x + 75, y + 130, 14, '#ffffff', 'center', false);
+      txt('COST ' + sd.cost, x + 75, y + 165, 16, '#ffe066', 'center');
+    });
+    txt('Fast clears earn bonus credits.', W / 2, 400, 14, '#c8c8c8', 'center', false);
+  } else if (s === 3) {
+    const info = lvInfo(Math.min(2, Math.floor(lt / 1.6)));
+    ctx.drawImage(bg, 0, 0, cv.width, cv.height); dim(0.6);
+    panel(110, 70, 580, 360);
+    txt('THE FAMILY KEEPS COMING', W / 2, 108, 26, '#ffd35c', 'center');
+    drawHeads(info.who, 150, 8);
+    txt(info.name, W / 2, 250, 22, '#ffffff', 'center');
+    txt(info.intro, W / 2, 288, 14, '#ffd35c', 'center', false);
+    txt('...and the mess only grows.', W / 2, 385, 14, '#c8c8c8', 'center', false);
+  } else if (s === 4) {
+    ctx.drawImage(bgCafe, 0, 0, cv.width, cv.height); dim(0.3);
+    drawSprayer();
+    panel(120, 74, 560, 84);
+    txt(lt < 2.5 ? 'SECRET LEVEL: SCORE OVER 5000' : 'THREE CAFES. BIGGER EVERY TIME.', W / 2, 106, 22, '#c58cff', 'center');
+    txt(lt < 2.5 ? 'Wash with a sprayer instead of a sponge.' : 'Then the restaurant calls...', W / 2, 138, 14, '#ffffff', 'center', false);
+  } else if (s === 5) {
+    ctx.drawImage(bgHell, 0, 0, cv.width, cv.height); dim(0.25);
+    drawDevil(W / 2 - 84, 70 + (Math.sin(tt * 3) > 0 ? 2 : 0), 12);
+    txt('WELCOME TO HELL!', W / 2, 270, 38, '#ff6b3a', 'center');
+    txt('BARE HANDS. NO TIMER. NO END.', W / 2, 330, 16, '#efe9d6', 'center');
+  }
+  txt('Press any key to skip', W - 12, H - 10, 11, '#9a9a9a', 'right', false);
+  const f = Math.min(lt / 0.35, (b - tt) / 0.35, 1);
+  if (f < 1) dim(1 - Math.max(0, f));
+}
+
 /* ---------- Input ---------- */
 function mpos(e) {
   const r = cv.getBoundingClientRect();
@@ -1156,7 +1259,8 @@ cv.addEventListener('pointermove', e => { const p = mpos(e); sp.x = clamp(p.x, 0
 cv.addEventListener('pointerdown', e => {
   if (boss) return;
   const p = mpos(e); sp.x = clamp(p.x, 0, W); sp.y = clamp(p.y, HUD + 4, H);
-  audio();
+  audio(); idleT = 0;
+  if (state === 'trailer') { exitTrailer(); return; }
   if ((state === 'play' || state === 'pause') && hit(p, QUIT_BTN)) { askQuit(); return; }
   mouseDown = true;
   try { cv.setPointerCapture(e.pointerId); } catch (_) {}
@@ -1188,7 +1292,9 @@ addEventListener('keydown', e => {
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
   if (e.code === 'KeyB' && (state !== 'name' || boss)) { if (!e.repeat) toggleBoss(); return; }
   if (boss) return;
-  audio();
+  audio(); idleT = 0;
+  if (state === 'trailer') { if (!e.repeat) exitTrailer(); return; }
+  if (state === 'title' && e.code === 'KeyT') { if (!e.repeat) startTrailer(); return; }
   if (state === 'name' && e.key !== 'Process') { if (!e.repeat || e.code === 'Backspace') nameKey(e); return; }
   if (e.repeat) return;
   keys[e.code] = true;
@@ -1359,6 +1465,9 @@ function frame(now) {
   if (boss) { last = now; drawBoss(); requestAnimationFrame(frame); return; }
   const dt = Math.min(0.05, (now - last) / 1000); last = now; t += dt;
   if (state === 'play') update(dt);
+  if (state === 'trailer') updateTrailer(dt);
+  else if (state === 'title') { idleT += dt; if (idleT > 25) startTrailer(); }
+  else idleT = 0;
   updateFx(dt);
   render();
   const want = (state === 'play' || state === 'pause' || state === 'title') ? 'none' : 'default';
