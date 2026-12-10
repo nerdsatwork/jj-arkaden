@@ -1,0 +1,10 @@
+{
+  "titel": "Hand Wash Craft",
+  "beskrivelse": "Opvaskemaskinen er død! Skrub snavsede tallerkener i Minecraft-stil, køb sæbe, slå tiden og find den hemmelige bane.",
+  "type": "action",
+  "tags": ["opvask", "pixel", "minecraft", "highscore", "hemmelig bane"],
+  "dato": "2026-12-10",
+  "forfatter": "TerjeTheiss",
+  "start": "index.html",
+  "cover": "cover.svg"
+}

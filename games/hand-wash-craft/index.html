@@ -1,0 +1,1337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hand Wash Craft</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  html,body{margin:0;height:100%;background:#111;overflow:hidden}
+  body{display:flex;align-items:center;justify-content:center}
+  canvas{image-rendering:pixelated;background:#000;cursor:none;touch-action:none}
+</style>
+</head>
+<body>
+<canvas id="c" width="800" height="520"></canvas>
+<script>
+(() => {
+'use strict';
+const W = 800, H = 520, CS = 8, HUD = 64;
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+
+/* ---------- Crisp rendering ----------
+   The canvas is sized to the real screen pixels (devicePixelRatio aware) and every
+   rectangle is snapped to whole device pixels, so edges stay sharp at any window size. */
+let SX = 1, SY = 1, bossCv = null;
+const textCache = new Map();
+const rawFR = CanvasRenderingContext2D.prototype.fillRect.bind(ctx);
+ctx.fillRect = (x, y, w, h) => {
+  const x0 = Math.round(x * SX), y0 = Math.round(y * SY);
+  const x1 = Math.round((x + w) * SX), y1 = Math.round((y + h) * SY);
+  rawFR(x0, y0, Math.max(x1 - x0, w > 0 ? 1 : 0), Math.max(y1 - y0, h > 0 ? 1 : 0));
+};
+function fit() {
+  const dpr = window.devicePixelRatio || 1;
+  const s = Math.min(innerWidth * dpr / W, innerHeight * dpr / H);
+  cv.width = Math.max(1, Math.floor(W * s)); cv.height = Math.max(1, Math.floor(H * s));
+  SX = cv.width / W; SY = cv.height / H;
+  cv.style.width = (cv.width / dpr) + 'px'; cv.style.height = (cv.height / dpr) + 'px';
+  ctx.imageSmoothingEnabled = false;
+  bossCv = null; textCache.clear();
+}
+addEventListener('resize', fit); fit();
+
+/* ---------- Pixel font (Minecraft-style bitmap letters) ---------- */
+const GLYPHS = {};
+(function () {
+  const D = {
+    'A': '.###./#...#/#...#/#####/#...#/#...#/#...#', 'B': '####./#...#/#...#/####./#...#/#...#/####.',
+    'C': '.####/#..../#..../#..../#..../#..../.####', 'D': '####./#...#/#...#/#...#/#...#/#...#/####.',
+    'E': '#####/#..../#..../####./#..../#..../#####', 'F': '#####/#..../#..../####./#..../#..../#....',
+    'G': '.####/#..../#..../#.###/#...#/#...#/.####', 'H': '#...#/#...#/#...#/#####/#...#/#...#/#...#',
+    'I': '###/.#./.#./.#./.#./.#./###', 'J': '..###/...#./...#./...#./...#./#..#./.##..',
+    'K': '#...#/#..#./#.#../##.../#.#../#..#./#...#', 'L': '#..../#..../#..../#..../#..../#..../#####',
+    'M': '#...#/##.##/#.#.#/#.#.#/#...#/#...#/#...#', 'N': '#...#/##..#/#.#.#/#..##/#...#/#...#/#...#',
+    'O': '.###./#...#/#...#/#...#/#...#/#...#/.###.', 'P': '####./#...#/#...#/####./#..../#..../#....',
+    'Q': '.###./#...#/#...#/#...#/#.#.#/#..#./.##.#', 'R': '####./#...#/#...#/####./#.#../#..#./#...#',
+    'S': '.####/#..../#..../.###./....#/....#/####.', 'T': '#####/..#../..#../..#../..#../..#../..#..',
+    'U': '#...#/#...#/#...#/#...#/#...#/#...#/.###.', 'V': '#...#/#...#/#...#/#...#/#...#/.#.#./..#..',
+    'W': '#...#/#...#/#...#/#.#.#/#.#.#/##.##/#...#', 'X': '#...#/#...#/.#.#./..#../.#.#./#...#/#...#',
+    'Y': '#...#/#...#/.#.#./..#../..#../..#../..#..', 'Z': '#####/....#/...#./..#../.#.../#..../#####',
+    '0': '.###./#...#/#..##/#.#.#/##..#/#...#/.###.', '1': '..#../.##../..#../..#../..#../..#../.###.',
+    '2': '.###./#...#/....#/...#./..#../.#.../#####', '3': '.###./#...#/....#/..##./....#/#...#/.###.',
+    '4': '...#./..##./.#.#./#..#./#####/...#./...#.', '5': '#####/#..../####./....#/....#/#...#/.###.',
+    '6': '..##./.#.../#..../####./#...#/#...#/.###.', '7': '#####/....#/...#./..#../.#.../.#.../.#...',
+    '8': '.###./#...#/#...#/.###./#...#/#...#/.###.', '9': '.###./#...#/#...#/.####/....#/...#./.##..',
+    'a': '...../...../.###./....#/.####/#...#/.####', 'b': '#..../#..../####./#...#/#...#/#...#/####.',
+    'c': '...../...../.###./#..../#..../#...#/.###.', 'd': '....#/....#/.####/#...#/#...#/#...#/.####',
+    'e': '...../...../.###./#...#/#####/#..../.###.', 'f': '..##/.#../####/.#../.#../.#../.#..',
+    'g': '...../...../.####/#...#/#...#/#...#/.####/....#/.###.', 'h': '#..../#..../####./#...#/#...#/#...#/#...#',
+    'i': '#/./#/#/#/#/#', 'j': '..#/.../..#/..#/..#/..#/..#/#.#/.#.',
+    'k': '#..../#..../#..#./#.#../##.../#.#../#..#.', 'l': '##./.#./.#./.#./.#./.#./.##',
+    'm': '...../...../##.#./#.#.#/#.#.#/#.#.#/#.#.#', 'n': '...../...../####./#...#/#...#/#...#/#...#',
+    'o': '...../...../.###./#...#/#...#/#...#/.###.', 'p': '...../...../####./#...#/#...#/#...#/####./#..../#....',
+    'q': '...../...../.####/#...#/#...#/#...#/.####/....#/....#', 'r': '...../...../#.##./##..#/#..../#..../#....',
+    's': '...../...../.####/#..../.###./....#/####.', 't': '....,.#..,####,.#..,.#..,.#..,..##'.replace(/,/g, '/'),
+    'u': '...../...../#...#/#...#/#...#/#..##/.##.#', 'v': '...../...../#...#/#...#/#...#/.#.#./..#..',
+    'w': '...../...../#...#/#...#/#.#.#/#.#.#/.#.#.', 'x': '...../...../#...#/.#.#./..#../.#.#./#...#',
+    'y': '...../...../#...#/#...#/#...#/.####/....#/....#/.###.', 'z': '...../...../#####/...#./..#../.#.../#####',
+    'æ': '...../...../##.##/..#.#/.####/#.#../.####', 'ø': '...../...../.###./#..##/#.#.#/##..#/.###.',
+    'å': '..#../.#.#./.###./....#/.####/#...#/.####',
+    'Æ': '.####/#.#../#.#../####./#.#../#.#../#.###', 'Ø': '.###./#..##/#.#.#/#.#.#/#.#.#/##..#/.###.',
+    'Å': '..#../.#.#./.###./#...#/#####/#...#/#...#',
+    '.': '././././././#', ',': '../../../../../.#/#.',
+    '!': '#/#/#/#/#/./#', '?': '.###./#...#/....#/...#./..#../...../..#..',
+    ':': './././#/././#/.', ';': '../../.#/../../.#/#.',
+    "'": '#/#/././././.', '"': '#.#/#.#/.../.../.../.../...',
+    '-': '..../..../..../####/..../..../....', '_': '...../...../...../...../...../...../...../#####',
+    '+': '...../..#../..#../#####/..#../..#../.....', '=': '...../...../#####/...../#####/...../.....',
+    '/': '....#/....#/...#./..#../.#.../#..../#....', '(': '..#/.#./#../#../#../.#./..#', ')': '#../.#./..#/..#/..#/.#./#..',
+    '[': '##/#./#./#./#./#./##', ']': '##/.#/.#/.#/.#/.#/##', '#': '.#.#./.#.#./#####/.#.#./#####/.#.#./.#.#.',
+    '%': '##..#/##..#/...#./..#../.#.../#..##/#..##', '&': '.##../#..#./.##../.#.#./#..##/#..#./.##.#',
+    '*': '...../#.#.#/.###./#####/.###./#.#.#/.....', '<': '...#/..#./.#../#.../.#../..#./...#',
+    '>': '#.../.#../..#./...#/..#./.#../#...', '~': '...../...../.##.#/#.##./...../...../.....',
+    '@': '.###./#...#/#.###/#.#.#/#.###/#..../.####', '$': '..#../.####/#.#../.###./..#.#/####./..#..', '|': '#/#/#/#/#/#/#'
+  };
+  D[':'] = ['.', '.', '#', '.', '.', '#', '.'].join('/');
+  for (const k in D) { const rows = D[k].split('/'); GLYPHS[k] = { w: Math.max(...rows.map(r => r.length)), rows }; }
+  GLYPHS[' '] = { w: 3, rows: [] };
+})();
+
+function textSprite(str, gs, col, shadow) {
+  const key = gs + '|' + col + '|' + (shadow ? 1 : 0) + '|' + str;
+  let c = textCache.get(key); if (c) return c;
+  if (textCache.size > 600) textCache.clear();
+  const s = str.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[æÆøØ]/g, m => ({ 'æ': 'ae', 'Æ': 'AE', 'ø': 'o', 'Ø': 'O' }[m]));
+  const gl = [...str.normalize('NFC')].map(ch => GLYPHS[ch] || GLYPHS[[...ch.normalize('NFD')][0]] || GLYPHS['?']);   // æ/ø/å have own glyphs; other accents fall back to the base letter
+  let cols = 0; gl.forEach(g => { cols += g.w + 1; }); cols = Math.max(0, cols - 1);
+  const sh = shadow ? gs : 0;
+  c = document.createElement('canvas'); c.width = Math.max(1, cols * gs + sh); c.height = 9 * gs + sh;
+  const g2 = c.getContext('2d');
+  const draw = (ox, oy, color) => {
+    g2.fillStyle = color; let x = 0;
+    for (const g of gl) {
+      g.rows.forEach((row, r) => { for (let k = 0; k < row.length; k++) if (row[k] === '#') g2.fillRect(ox + (x + k) * gs, oy + r * gs, gs, gs); });
+      x += g.w + 1;
+    }
+  };
+  if (shadow) draw(gs, gs, '#000');
+  draw(0, 0, col);
+  c.cols = cols;
+  textCache.set(key, c);
+  return c;
+}
+
+const rnd = (a, b) => a + Math.random() * (b - a);
+const ri = (a, b) => Math.floor(rnd(a, b + 1));
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+/* ---------- Audio (Web Audio, no files) ---------- */
+let ac = null, muted = false, nbuf = null;
+function audio() {
+  if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
+  if (ac && ac.state === 'suspended') ac.resume();
+  return ac;
+}
+function tone(f, d, type = 'square', v = 0.05, f2 = null, when = 0) {
+  const a = audio(); if (!a || muted) return;
+  const t0 = a.currentTime + when;
+  const o = a.createOscillator(), g = a.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t0);
+  if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + d);
+  g.gain.setValueAtTime(v, t0);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + d);
+  o.connect(g).connect(a.destination);
+  o.start(t0); o.stop(t0 + d + 0.02);
+}
+function noise(d, v, f) {
+  const a = audio(); if (!a || muted) return;
+  if (!nbuf) {
+    nbuf = a.createBuffer(1, a.sampleRate, a.sampleRate);
+    const b = nbuf.getChannelData(0);
+    for (let i = 0; i < b.length; i++) b[i] = Math.random() * 2 - 1;
+  }
+  const s = a.createBufferSource(); s.buffer = nbuf;
+  const fl = a.createBiquadFilter(); fl.type = 'bandpass'; fl.frequency.value = f;
+  const g = a.createGain();
+  g.gain.setValueAtTime(v, a.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + d);
+  s.connect(fl).connect(g).connect(a.destination);
+  s.start(a.currentTime, Math.random() * 0.5, d);
+}
+const sfx = {
+  pop()   { tone(rnd(520, 800), 0.06, 'square', 0.025, rnd(900, 1200)); },
+  scrub() { noise(0.09, 0.07, rnd(2200, 3600)); },
+  done()  { tone(660, 0.1, 'square', 0.05); tone(990, 0.18, 'square', 0.05, null, 0.1); },
+  clear() { [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.2, 'square', 0.05, null, i * 0.13)); tone(1047, 0.5, 'triangle', 0.06, null, 0.55); },
+  fail()  { tone(330, 0.5, 'sawtooth', 0.06, 90); tone(220, 0.6, 'square', 0.04, 60, 0.15); },
+  tick()  { tone(900, 0.05, 'square', 0.04); },
+  start() { tone(440, 0.08, 'square', 0.04); tone(660, 0.12, 'square', 0.04, null, 0.08); }
+};
+
+/* ---------- Highscore ---------- */
+let hs = 0;
+try { hs = +localStorage.getItem('handwashcraft_hs') || 0; } catch (e) {}
+function updateHS() {
+  if (score > hs) {
+    hs = score;
+    try { localStorage.setItem('handwashcraft_hs', String(hs)); } catch (e) {}
+  }
+}
+
+/* ---------- Player name & top 10 ---------- */
+let playerName = '';
+try { playerName = (localStorage.getItem('handwashcraft_name') || '').slice(0, 12); } catch (e) {}
+const nm = () => playerName.trim() || 'PLAYER';
+const TIER_COL = { 85: '#ffd35c', 66: '#5fd35f', 33: '#4aa3ff', 0: '#666666' };
+let runTiers = [], lastEntryT = 0, lastRank = 0, scoresFrom = 'title';
+function loadTop() {
+  try { const l = JSON.parse(localStorage.getItem('handwashcraft_top')); return Array.isArray(l) ? l : []; } catch (e) { return []; }
+}
+let runEntryT = 0;
+function saveRun() {
+  lastRank = 0; lastEntryT = 0;
+  if (score <= 0) return;
+  const list = loadTop();
+  const e = { name: nm(), score, tiers: runTiers.slice(), t: Date.now(), job: jobDone };
+  const prev = list.findIndex(x => x.t === runEntryT); if (prev >= 0) list.splice(prev, 1);   // same run saved again (e.g. after hell): replace, don't duplicate
+  runEntryT = e.t;
+  list.push(e); list.sort((a, b) => b.score - a.score);
+  const r = list.indexOf(e) + 1;
+  if (r <= 10) { lastRank = r; lastEntryT = e.t; }
+  try { localStorage.setItem('handwashcraft_top', JSON.stringify(list.slice(0, 10))); } catch (err) {}
+}
+function openScores() { scoresFrom = state; state = 'scores'; }
+function closeScores() { state = scoresFrom; }
+function confirmName() {
+  playerName = nm() === 'PLAYER' && !playerName.trim() ? 'PLAYER' : playerName.trim();
+  try { localStorage.setItem('handwashcraft_name', playerName); } catch (e) {}
+  startGame();
+}
+const NAME_BTN = { x: 300, y: 320, w: 200, h: 38 };
+function nameKey(e) {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.code === 'Enter') { confirmName(); return; }
+  if (e.code === 'Backspace') { playerName = playerName.slice(0, -1); return; }
+  if (e.code === 'Escape') { state = 'title'; return; }
+  if (e.key.length === 1 && /[\p{L}\p{N} _-]/u.test(e.key) && playerName.length < 12 && !(e.key === ' ' && !playerName)) playerName += e.key;
+}
+
+/* ---------- Static background ---------- */
+const bg = document.createElement('canvas'); bg.width = W; bg.height = H;
+(function () {
+  const g = bg.getContext('2d');
+  const pl = ['#b8945f', '#a98550', '#c2a068', '#9c7a48'];
+  for (let y = 0; y < H; y += 32) for (let x = 0; x < W; x += 64) {
+    g.fillStyle = pl[ri(0, 3)]; g.fillRect(x, y, 64, 32);
+    g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(x, y + 30, 64, 2); g.fillRect(x + 62, y, 2, 32);
+    for (let k = 0; k < 8; k++) { g.fillStyle = 'rgba(0,0,0,.08)'; g.fillRect(x + ri(0, 60), y + ri(0, 28), ri(4, 12), 2); }
+  }
+  // basin frame (stone)
+  g.fillStyle = '#1b1b1b'; g.fillRect(6, HUD + 6, W - 12, H - HUD - 12);
+  g.fillStyle = '#6b6b6b'; g.fillRect(8, HUD + 8, W - 16, H - HUD - 16);
+  for (let k = 0; k < 220; k++) { g.fillStyle = Math.random() < .5 ? 'rgba(255,255,255,.08)' : 'rgba(0,0,0,.12)'; g.fillRect(ri(8, W - 16), ri(HUD + 8, H - 16), 8, 8); }
+  // soapy water
+  g.fillStyle = '#2f6db5'; g.fillRect(20, HUD + 20, W - 40, H - HUD - 40);
+  for (let k = 0; k < 700; k++) {
+    g.fillStyle = Math.random() < .5 ? 'rgba(130,190,255,.18)' : 'rgba(10,40,110,.18)';
+    g.fillRect(20 + ri(0, (W - 40) / 8 - 1) * 8, HUD + 20 + ri(0, (H - HUD - 40) / 8 - 1) * 8, 8, 8);
+  }
+  for (let k = 0; k < 120; k++) { g.fillStyle = 'rgba(255,255,255,.35)'; g.fillRect(ri(24, W - 30), ri(HUD + 24, H - 30), 4, 4); }
+  g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(20, HUD + 20, W - 40, 4); g.fillRect(20, HUD + 20, 4, H - HUD - 40);
+  // HUD bar (dark stone)
+  g.fillStyle = '#2b2b2b'; g.fillRect(0, 0, W, HUD);
+  for (let k = 0; k < 160; k++) { g.fillStyle = Math.random() < .5 ? 'rgba(255,255,255,.06)' : 'rgba(0,0,0,.2)'; g.fillRect(ri(0, W / 8 - 1) * 8, ri(0, HUD / 8 - 1) * 8, 8, 8); }
+  g.fillStyle = '#111'; g.fillRect(0, HUD - 4, W, 4);
+})();
+
+/* cafe look: steel sink, teal water, warm top bar */
+const bgCafe = document.createElement('canvas'); bgCafe.width = W; bgCafe.height = H;
+(function () {
+  const g = bgCafe.getContext('2d');
+  g.drawImage(bg, 0, 0, W, H);
+  g.fillStyle = 'rgba(150,185,215,.5)'; g.fillRect(8, HUD + 8, W - 16, H - HUD - 16);
+  g.fillStyle = 'rgba(40,185,165,.62)'; g.fillRect(20, HUD + 20, W - 40, H - HUD - 40);
+  for (let k = 0; k < 160; k++) { g.fillStyle = Math.random() < .5 ? 'rgba(255,255,255,.14)' : 'rgba(0,70,70,.14)'; g.fillRect(20 + ri(0, (W - 40) / 8 - 1) * 8, HUD + 20 + ri(0, (H - HUD - 40) / 8 - 1) * 8, 8, 8); }
+  g.fillStyle = 'rgba(150,70,20,.4)'; g.fillRect(0, 0, W, HUD - 4);
+})();
+
+/* hell look: scorched floor, lava glow */
+const bgHell = document.createElement('canvas'); bgHell.width = W; bgHell.height = H;
+(function () {
+  const g = bgHell.getContext('2d');
+  g.drawImage(bg, 0, 0, W, H);
+  g.fillStyle = 'rgba(60,10,10,.78)'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#2a0d0d'; g.fillRect(20, HUD + 20, W - 40, H - HUD - 40);
+  for (let k = 0; k < 420; k++) { g.fillStyle = Math.random() < .5 ? 'rgba(255,90,20,.16)' : 'rgba(0,0,0,.25)'; g.fillRect(20 + ri(0, (W - 40) / 8 - 1) * 8, HUD + 20 + ri(0, (H - HUD - 40) / 8 - 1) * 8, 8, 8); }
+  for (let k = 0; k < 40; k++) { g.fillStyle = 'rgba(255,170,40,.5)'; g.fillRect(ri(24, W - 30), ri(HUD + 24, H - 30), 4, 4); }
+  g.fillStyle = 'rgba(120,10,10,.7)'; g.fillRect(0, 0, W, HUD - 4);
+})();
+
+/* ---------- Dish types ---------- */
+const TYPES = {
+  plate: { cols: 12, rows: 12,
+    inside: (c, r) => Math.hypot(c - 5.5, r - 5.5) <= 6.1,
+    color: (c, r) => { const d = Math.hypot(c - 5.5, r - 5.5); return d > 4.9 ? '#f0f0f0' : (d > 3.2 && d < 4 ? '#c9d6ee' : '#fafafa'); } },
+  glass: { cols: 6, rows: 9,
+    inside: (c, r) => r < 7 || (c >= 1 && c <= 4),
+    color: (c, r) => c === 1 ? '#f2faff' : (r === 0 ? '#bfe3ff' : '#d6eeff') },
+  pot: { cols: 13, rows: 9,
+    inside: (c, r) => (c >= 1 && c <= 11 && r >= (c >= 3 && c <= 9 ? 0 : 1)) || ((c === 0 || c === 12) && (r === 2 || r === 3)),
+    color: (c, r) => (c === 0 || c === 12) ? '#33373b' : (r < 2 ? '#80858c' : '#5a5f66') },
+  pan: { cols: 17, rows: 11,
+    inside: (c, r) => Math.hypot(c - 5, r - 5) <= 5.6 || (c >= 10 && r >= 4 && r <= 5 && c <= 16),
+    color: (c, r) => { const d = Math.hypot(c - 5, r - 5); if (c >= 10 && d > 5.6) return '#7a5230'; return d > 4.2 ? '#2e3135' : '#43474d'; } },
+  cell: { cols: 13, rows: 9,   // hell: a prison cell, iron bars over stone
+    inside: () => true,
+    color: (c, r) => (c % 3 === 1 && r > 0 && r < 8) ? '#16161a' : (r === 0 || r === 8 || c === 0 || c === 12) ? '#2b1d1d' : '#4b3a3a' }
+};
+
+function makeItem(type, x, y, lv) {
+  const T = TYPES[type];
+  const it = { type, T, x, y, w: T.cols * CS, h: T.rows * CS, hp: [], mask: [], slime: [], dirty: 0, done: false, flash: 0 };
+  for (let r = 0; r < T.rows; r++) {
+    it.mask[r] = []; it.hp[r] = []; it.slime[r] = [];
+    for (let c = 0; c < T.cols; c++) {
+      it.mask[r][c] = T.inside(c, r); it.hp[r][c] = 0; it.slime[r][c] = Math.random() < 0.18;
+    }
+  }
+  const maxHp = Math.min(3, 1 + Math.floor((lv + 2) / 2));
+  const blobs = 2 + Math.floor(lv / 2);
+  for (let b = 0; b < blobs; b++) {
+    let bc, br, tries = 0;
+    do { bc = ri(0, T.cols - 1); br = ri(0, T.rows - 1); } while (!it.mask[br][bc] && ++tries < 50);
+    const rad = ri(2, 4) + (lv > 2 ? 1 : 0);
+    for (let r = 0; r < T.rows; r++) for (let c = 0; c < T.cols; c++) {
+      if (!it.mask[r][c]) continue;
+      const d = Math.hypot(c - bc, r - br);
+      if (d < rad + 1) it.hp[r][c] = Math.max(it.hp[r][c], Math.max(1, Math.ceil(maxHp * (1 - d / (rad + 1)))));
+    }
+  }
+  for (let r = 0; r < T.rows; r++) for (let c = 0; c < T.cols; c++) {
+    if (it.mask[r][c] && Math.random() < 0.08 + 0.03 * lv && it.hp[r][c] === 0) it.hp[r][c] = 1;
+    if (it.hp[r][c] > 0) it.dirty++;
+  }
+  if (it.dirty === 0) { for (let r = 0; r < T.rows && !it.dirty; r++) for (let c = 0; c < T.cols; c++) if (it.mask[r][c]) { it.hp[r][c] = 1; it.dirty = 1; break; } }
+  return it;
+}
+
+/* ---------- Characters & levels ---------- */
+const HEADS = {
+  gma: { skin: '#e0ac82', hair: '#d0d0d0', glasses: false, long: true },
+  gpa: { skin: '#d89c74', hair: '#f2f2f2', glasses: true, long: false },
+  mil: { skin: '#e0ac82', hair: '#5a2f6b', glasses: true, long: true },
+  cuz: { skin: '#c68c63', hair: '#e0c040', glasses: false, long: false, cap: '#2f8f2f' },
+  owner: { skin: '#d89c74', hair: '#6b3f1d', glasses: false, long: true },
+  chef: { skin: '#e0ac82', hair: '#f2f2f2', glasses: false, long: false, cap: '#f2f2f2', band: '#9aa0a6' }
+};
+const LV = [
+  { name: 'Grandma & Grandpa', who: ['gma', 'gpa'], intro: '"Back in our day we only had one sponge!"', done: '"Sparkling! You are a gem, dear."' },
+  { name: 'Mother-in-law', who: ['mil'], intro: '"Just a little casserole. Well... dozens."', done: '"Hmm. Acceptable. ...Thank you."' },
+  { name: 'Cousin', who: ['cuz'], intro: '"Bro, it was a SMALL barbecue. Promise."', done: '"Legend! Next BBQ is on me, bro."' }
+];
+const REUNION = ['"Everyone is staying for dinner!"', '"We brought MORE dishes!"', '"Who made the lasagna? Nobody knows."'];
+function lvInfo(i) {
+  if (i < LV.length) return LV[i];
+  return { name: 'Family Reunion ' + (i - LV.length + 1), who: ['gma', 'mil', 'cuz'],
+    intro: REUNION[i % REUNION.length], done: '"The kitchen has never looked better!"' };
+}
+
+function drawHead(k, x, y, s) {
+  const h = HEADS[k];
+  ctx.fillStyle = h.skin; ctx.fillRect(x, y, 8 * s, 8 * s);
+  const R = (c, r, w, hh, col) => { ctx.fillStyle = col; ctx.fillRect(x + c * s, y + r * s, w * s, hh * s); };
+  if (h.cap) { R(0, 0, 8, 2, h.cap); R(0, 2, 8, 1, h.band || '#1e5e1e'); R(0, 3, 1, 1, h.hair); R(7, 3, 1, 1, h.hair); }
+  else {
+    R(0, 0, 8, 2, h.hair); R(0, 2, 1, 1, h.hair); R(7, 2, 1, 1, h.hair); R(1, 2, 2, 1, h.hair); R(5, 2, 2, 1, h.hair);
+    if (h.long) { R(0, 3, 1, 4, h.hair); R(7, 3, 1, 4, h.hair); }
+  }
+  R(1, 4, 1, 1, '#fff'); R(2, 4, 1, 1, '#3a4fc0'); R(5, 4, 1, 1, '#3a4fc0'); R(6, 4, 1, 1, '#fff');
+  R(3, 5, 2, 1, 'rgba(0,0,0,.14)');
+  R(2, 6, 4, 1, '#8a4b3a');
+  if (h.glasses) {
+    ctx.fillStyle = '#222';
+    ctx.fillRect(x + s, y + 3.6 * s, 2 * s, .3 * s); ctx.fillRect(x + s, y + 4.9 * s, 2 * s, .3 * s);
+    ctx.fillRect(x + 5 * s, y + 3.6 * s, 2 * s, .3 * s); ctx.fillRect(x + 5 * s, y + 4.9 * s, 2 * s, .3 * s);
+    ctx.fillRect(x + 3 * s, y + 4 * s, 2 * s, .3 * s);
+  }
+  const lw = Math.max(2, Math.round(s / 2));
+  ctx.fillStyle = '#14181c';
+  ctx.fillRect(x, y, 8 * s, lw); ctx.fillRect(x, y + 8 * s - lw, 8 * s, lw);
+  ctx.fillRect(x, y, lw, 8 * s); ctx.fillRect(x + 8 * s - lw, y, lw, 8 * s);
+}
+
+/* ---------- Text / panels ---------- */
+// Draws pixel-font text; size is the old "font size" and picks a whole-pixel glyph scale, y = vertical centre.
+function txt(s, x, y, size, col = '#fff', al = 'left', shadow = true) {
+  s = String(s);
+  const gs = Math.max(1, Math.round(size * 0.8 * SY / 7));
+  const sp = textSprite(s, gs, col, shadow);
+  const w = sp.cols * gs;
+  let X = Math.round(x * SX);
+  if (al === 'center') X -= Math.round(w / 2); else if (al === 'right') X -= w;
+  ctx.drawImage(sp, X, Math.round(y * SY - 3.5 * gs));
+}
+function panel(x, y, w, h) {
+  ctx.fillStyle = '#111'; ctx.fillRect(x - 4, y - 4, w + 8, h + 8);
+  ctx.fillStyle = '#7a7a7a'; ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = '#1e1e1e'; ctx.fillRect(x + 4, y + 4, w - 4, h - 4);
+  ctx.fillStyle = '#303030'; ctx.fillRect(x + 4, y + 4, w - 8, h - 8);
+}
+
+/* ---------- Game state ---------- */
+let state = 'title';           // title | intro | play | pause | clear | over
+let level = 0, score = 0, runStartHS = 0;
+let items = [], particles = [], floaters = [];
+let timeLeft = 0, timeMax = 1, regrowT = 0, regrowEvery = 2, startDirty = 1, lastTickSec = -1;
+let clearInfo = { bonus: 0 };
+let t = 0, scrubT = 0, popT = 0;
+const sp = { x: 400, y: 300 }, prev = { x: 400, y: 300 };
+let speed = 0, scrubbing = false, mouseDown = false;
+const keys = {};
+
+/* ---------- Secret cafe route (unlocked by a score over 5000) ---------- */
+const SECRET_SCORE = 5000;
+const CAFES = [
+  { name: 'Little Corner Cafe', who: ['owner'], dishes: 6, intro: '"Wash for me, kid! I pay in cake."', done: '"Spotless! Tell your friends."' },
+  { name: 'Busy Street Cafe', who: ['owner', 'chef'], dishes: 9, intro: '"Two chefs, twice the plates!"', done: '"You are the fastest we have seen!"' },
+  { name: 'Grand Cafe', who: ['chef', 'owner', 'chef'], dishes: 12, intro: '"The whole town is here. Good luck!"', done: '"Magnificent! The kitchen sparkles!"' }
+];
+const RESTAURANT = { name: 'The Golden Fork Restaurant', who: ['chef', 'owner'] };
+const SPRAYS = [
+  { name: 'SMALL',  cost: 0, mult: 1.4, R: 36, col: '#8fd3ff', label: 'small jet' },
+  { name: 'MEDIUM', cost: 2, mult: 1.9, R: 56, col: '#7bd34a', label: 'wide jet' },
+  { name: 'LARGE',  cost: 3, mult: 2.6, R: 80, col: '#ffd35c', label: 'huge jet' }
+];
+let cafe = false, cafeIdx = 0, cafeOffered = false, jobDone = false;
+const OFFER_YES = { x: 130, y: 350, w: 250, h: 44 }, OFFER_NO = { x: 420, y: 350, w: 250, h: 44 };
+const curInfo = () => cafe ? CAFES[cafeIdx] : lvInfo(level);
+const nextInfo = () => cafe ? (cafeIdx < CAFES.length - 1 ? CAFES[cafeIdx + 1] : RESTAURANT) : lvInfo(level + 1);
+function acceptOffer() { cafe = true; cafeIdx = 0; level++; soapSel = 0; setupLevel(); state = 'intro'; sfx.start(); }
+function declineOffer() { level++; setupLevel(); if (!canBuy(soapSel)) soapSel = 0; state = 'intro'; sfx.start(); }
+
+/* ---------- Soap & credits ---------- */
+const SOAPS = [
+  { name: 'STANDARD', cost: 0, mult: 1,   col: '#8fd3ff', label: 'x1.0 speed' },
+  { name: 'STRONG',   cost: 2, mult: 1.5, col: '#7bd34a', label: 'x1.5 speed' },
+  { name: 'SUPER',    cost: 3, mult: 3,   col: '#ffd35c', label: 'x3.0 speed' }
+];
+let credits = 3, soapSel = 0, soapActive = 0;
+const cardX = i => 115 + i * 195, CARD_Y = 250, CARD_W = 180, CARD_H = 125;
+const START_BTN = { x: 300, y: 416, w: 200, h: 38 };
+const BUY_BTN = { x: 595, y: 380, w: 115, h: 24 };
+const PAY_ADD = { x: 250, y: 285, w: 300, h: 48 }, PAY_BACK = { x: 300, y: 400, w: 200, h: 38 };
+let payFlash = 0;
+const MAX_CREDITS = 10, CREDIT_PRICE = 5;
+const hit = (p, r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+/* Quit (X): ends the run, saves it to the top 10 and shows the highscore screen */
+const QUIT_BTN = { x: W - 92, y: H - 28, w: 82, h: 20 };
+const QUIT_YES = { x: 225, y: 295, w: 150, h: 40 }, QUIT_NO = { x: 425, y: 295, w: 150, h: 40 };
+let quitFrom = 'pause';
+function askQuit() {
+  if (hell && ['play', 'pause', 'hclear', 'devil'].includes(state)) { exitHell(); return; }
+  if (!['play', 'pause', 'intro', 'clear'].includes(state)) return;
+  quitFrom = state === 'play' ? 'pause' : state; mouseDown = false; state = 'quit';
+}
+function cancelQuit() { state = quitFrom; }
+function doQuit() { updateHS(); saveRun(); scoresFrom = 'title'; state = 'scores'; sfx.fail(); }
+let declineFlash = 0;
+const SECRET_FACTOR = 20, SECRET_SECONDS = 10;   // secret cleaner (Q): x20 for 10 s, once per level
+let secretUsed = false, secretT = 0;
+function activateSecret() {
+  if (secretUsed) return;
+  secretUsed = true; secretT = SECRET_SECONDS;
+  tone(200, 0.35, 'sawtooth', 0.04, 1200); tone(1200, 0.2, 'triangle', 0.04, 1800, 0.3);
+}
+let basket = 0;   // credits bought on the PayPow page (starts at 0 each visit)
+function openPay() { basket = 0; payFlash = 0; declineFlash = 0; state = 'pay'; }
+function closePay() { credits = Math.min(MAX_CREDITS, credits + basket); basket = 0; state = 'intro'; }
+function addCredit() {
+  if (credits + basket >= MAX_CREDITS) { tone(160, 0.12, 'sawtooth', 0.04); return; }
+  basket++; payFlash = 1.2;
+  tone(1318, 0.07, 'square', 0.05); tone(1760, 0.2, 'square', 0.05, null, 0.08);
+}
+/* ---------- Hell route (say NO to the restaurant job) ---------- */
+const HANDS = [{ name: 'BARE HANDS', cost: 0, mult: 1, R: 20, col: '#e0ac82', label: 'no tools' }];
+const HELL_LEVELS = [
+  { name: 'Cell Block 1: Dungeon', cells: 3 },
+  { name: 'Cell Block 2: Ossuary', cells: 5 },
+  { name: 'Cell Block 3: Catacombs', cells: 7 }
+];
+let hell = false, hellIdx = 0, hellLoop = 0;
+function setupHell() {
+  const H3 = HELL_LEVELS[hellIdx % 3], n = H3.cells;
+  const lv = Math.min(6, (hellIdx % 3) * 2 + Math.min(2, hellLoop));
+  const slots = [...Array(12).keys()].sort(() => Math.random() - 0.5).slice(0, n);
+  items = [];
+  slots.forEach(s => {
+    const T = TYPES.cell;
+    const cx = 20 + 95 + 190 * (s % 4), cy = HUD + 20 + 69 + 138 * Math.floor(s / 4);
+    items.push(makeItem('cell', Math.round(cx - T.cols * CS / 2 + ri(-12, 12)), Math.round(cy - T.rows * CS / 2 + ri(-10, 10)), lv));
+  });
+  startDirty = 0; items.forEach(it => it.hp.forEach(row => row.forEach(v => { if (v > 0) startDirty++; })));
+  timeMax = 1; timeLeft = 1; regrowEvery = 3.5; regrowT = 0; lastTickSec = -1; secretUsed = false; secretT = 0;
+  particles = []; floaters = [];
+  sp.x = W / 2; sp.y = 300; prev.x = sp.x; prev.y = sp.y;
+}
+function enterHell() {   // devil screen first, the cells are drawn dimmed behind it
+  hell = true; hellIdx = 0; hellLoop = 0; soapActive = 0; soapSel = 0; setupHell(); state = 'devil'; sfx.fail();
+}
+function startHell() { state = 'play'; sfx.start(); }
+function exitHell() {    // X: back to the main screen
+  updateHS(); saveRun(); mouseDown = false; startGame(); state = 'title';
+}
+const gear = () => hell ? HANDS : cafe ? SPRAYS : SOAPS;
+function canBuy(i) { return credits >= gear()[i].cost; }
+function selectSoap(i) { if (i >= 0 && i < gear().length && canBuy(i)) { soapSel = i; tone(600 + i * 150, 0.07, 'square', 0.04); } else tone(160, 0.12, 'sawtooth', 0.04); }
+function startPlay() {
+  if (!canBuy(soapSel)) soapSel = 0;
+  credits -= gear()[soapSel].cost; soapActive = soapSel;
+  state = 'play'; sfx.start();
+}
+
+function setupLevel() {
+  const i = cafe ? 3 + cafeIdx * 2 : level;
+  const n = cafe ? CAFES[cafeIdx].dishes : Math.min(10, 3 + 2 * level);
+  const slots = [...Array(12).keys()].sort(() => Math.random() - 0.5).slice(0, n);
+  const bag = [];
+  while (bag.length < n) bag.push(...['plate', 'glass', 'pot', 'pan'].sort(() => Math.random() - 0.5));
+  items = [];
+  slots.forEach((s, k) => {
+    const T = TYPES[bag[k]];
+    const cx = 20 + 95 + 190 * (s % 4), cy = HUD + 20 + 69 + 138 * Math.floor(s / 4);
+    items.push(makeItem(bag[k], Math.round(cx - T.cols * CS / 2 + ri(-12, 12)), Math.round(cy - T.rows * CS / 2 + ri(-10, 10)), i));
+  });
+  let totalHp = 0; startDirty = 0;
+  items.forEach(it => { it.hp.forEach(row => row.forEach(v => { totalHp += v; if (v > 0) startDirty++; })); });
+  const rate = Math.max(7, 11 - 0.7 * i);
+  timeMax = Math.round(clamp(10 + totalHp / rate, 25, 120));
+  timeLeft = timeMax;
+  regrowEvery = Math.max(0.6, 2.2 - 0.25 * i);
+  regrowT = 0; lastTickSec = -1; secretUsed = false; secretT = 0;
+  particles = []; floaters = [];
+  sp.x = W / 2; sp.y = 300; prev.x = sp.x; prev.y = sp.y;
+}
+function startGame() {
+  runEntryT = 0; level = 0; score = 0; runStartHS = hs; clearInfo = { bonus: 0, credits: 0 };
+  credits = 3; soapSel = 0; soapActive = 0; runTiers = []; lastRank = 0; lastEntryT = 0;
+  cafe = false; cafeIdx = 0; cafeOffered = false; jobDone = false; hell = false;
+  setupLevel(); state = 'intro'; sfx.start();
+}
+function takeRestaurantJob() { jobDone = true; updateHS(); saveRun(); state = 'job'; sfx.clear(); }
+function refuseRestaurantJob() { updateHS(); saveRun(); enterHell(); }
+function action() {
+  audio();
+  if (state === 'title') state = 'name';
+  else if (state === 'over') startGame();
+  else if (state === 'intro') startPlay();
+  else if (state === 'clear') {
+    if (cafe) {
+      if (cafeIdx >= CAFES.length - 1) { state = 'rest'; sfx.start(); return; }
+      cafeIdx++; level++; setupLevel(); if (!canBuy(soapSel)) soapSel = 0; state = 'intro'; sfx.start();
+    } else if (!cafeOffered && score > SECRET_SCORE) { cafeOffered = true; state = 'offer'; sfx.start(); }
+    else { level++; setupLevel(); if (!canBuy(soapSel)) soapSel = 0; state = 'intro'; sfx.start(); }
+  }
+  else if (state === 'job') { scoresFrom = 'title'; state = 'scores'; }
+  else if (state === 'devil') startHell();
+  else if (state === 'hclear') { hellIdx++; if (hellIdx % 3 === 0) hellLoop++; setupHell(); state = 'play'; sfx.start(); }
+  else if (state === 'pause') state = 'play';
+}
+
+/* ---------- Particles ---------- */
+function spawn(x, y, n, cols, g = 0) {
+  for (let k = 0; k < n; k++) particles.push({ x, y, vx: rnd(-50, 50), vy: rnd(-90, -10), life: rnd(.4, .9), max: .9, size: ri(2, 4) * (cols.length ? 1 : 1), col: cols[ri(0, cols.length - 1)], g });
+}
+
+/* ---------- Gameplay ---------- */
+function dirtyTotal() { let n = 0; items.forEach(i => n += i.dirty); return n; }
+
+function scrub(dt, power) {
+  const R = hell ? HANDS[0].R : cafe ? SPRAYS[soapActive].R : 26; let touched = false;
+  for (const it of items) {
+    if (it.done) continue;
+    if (sp.x + R < it.x || sp.x - R > it.x + it.w || sp.y + R < it.y || sp.y - R > it.y + it.h) continue;
+    const c0 = Math.max(0, Math.floor((sp.x - R - it.x) / CS)), c1 = Math.min(it.T.cols - 1, Math.floor((sp.x + R - it.x) / CS));
+    const r0 = Math.max(0, Math.floor((sp.y - R - it.y) / CS)), r1 = Math.min(it.T.rows - 1, Math.floor((sp.y + R - it.y) / CS));
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+      if (it.hp[r][c] <= 0) continue;
+      const cx = it.x + c * CS + CS / 2, cy = it.y + r * CS + CS / 2;
+      const d = Math.hypot(cx - sp.x, cy - sp.y);
+      if (d > R) continue;
+      touched = true;
+      it.hp[r][c] -= power * dt * (d < R * 0.6 ? 1 : 0.6);
+      if (it.hp[r][c] <= 0) {
+        it.hp[r][c] = 0; it.dirty--; score += 10;
+        if (t - popT > 0.05) { popT = t; sfx.pop(); }
+        spawn(cx, cy, 2, ['#6b4423', '#8d6b3a', '#5f8a2e'], 380);
+      }
+    }
+    if (it.dirty <= 0) {
+      it.done = true; it.flash = 0.7; score += 50; sfx.done();
+      spawn(it.x + it.w / 2, it.y + it.h / 2, 14, ['#fff', '#ffe066', '#bfe6ff'], 0);
+      floaters.push({ x: it.x + it.w / 2, y: it.y + it.h / 2, text: '+50', life: 1 });
+    }
+  }
+  if (touched && speed > 40 && t - scrubT > 0.1) { scrubT = t; sfx.scrub(); }
+}
+
+function regrow() {
+  const cand = items.filter(i => !i.done && i.dirty > 0);
+  if (!cand.length) return;
+  const it = cand[ri(0, cand.length - 1)];
+  const d = (r, c) => it.hp[r] && it.hp[r][c] > 0;
+  for (let k = 0; k < 40; k++) {
+    const r = ri(0, it.T.rows - 1), c = ri(0, it.T.cols - 1);
+    if (!it.mask[r][c] || it.hp[r][c] > 0) continue;
+    if (d(r - 1, c) || d(r + 1, c) || d(r, c - 1) || d(r, c + 1)) { it.hp[r][c] = 1; it.dirty++; startDirty++; return; }
+  }
+}
+
+function update(dt) {
+  const dx = (keys.ArrowRight || keys.KeyD ? 1 : 0) - (keys.ArrowLeft || keys.KeyA ? 1 : 0);
+  const dy = (keys.ArrowDown || keys.KeyS ? 1 : 0) - (keys.ArrowUp || keys.KeyW ? 1 : 0);
+  if (dx || dy) { const l = Math.hypot(dx, dy); sp.x += dx / l * 380 * dt; sp.y += dy / l * 380 * dt; }
+  sp.x = clamp(sp.x, 0, W); sp.y = clamp(sp.y, HUD + 4, H);
+  const moved = Math.hypot(sp.x - prev.x, sp.y - prev.y);
+  prev.x = sp.x; prev.y = sp.y;
+  speed += (moved / Math.max(dt, 0.001) - speed) * 0.25;
+  scrubbing = mouseDown || !!keys.Space;
+  if (scrubbing) {
+    scrub(dt, (1.2 + 2 * Math.min(1, speed / 300)) * (secretT > 0 ? SECRET_FACTOR : gear()[soapActive].mult));
+    if (secretT > 0) spawn(sp.x + rnd(-22, 22), sp.y + rnd(-14, 14), 2, ['#fff', '#bfe6ff'], -60);
+    if (cafe) { const rr = SPRAYS[soapActive].R; spawn(sp.x + rnd(-rr, rr), sp.y + rnd(-rr, rr) * 0.6, 2 + soapActive, ['#bfe6ff', '#8fd3ff', '#ffffff'], 160); }
+    else if (Math.random() < 0.6 + 0.5 * soapActive) spawn(sp.x + rnd(-18, 18), sp.y + rnd(-10, 10), 1 + soapActive, soapActive === 2 ? ['#fff', '#ffe066', '#bfe6ff'] : ['rgba(255,255,255,.85)', '#bfe6ff'], -40);
+  }
+  if (secretT > 0) secretT -= dt;
+  regrowT += dt;
+  while (regrowT >= regrowEvery) { regrowT -= regrowEvery; regrow(); }
+  if (hell) {   // no timer in hell: just keep scrubbing
+    if (dirtyTotal() <= 0) { score += 100 * (1 + hellLoop); updateHS(); state = 'hclear'; sfx.clear(); }
+    return;
+  }
+  timeLeft -= dt;
+  const sec = Math.ceil(timeLeft);
+  if (timeLeft <= 6 && sec !== lastTickSec && sec > 0) { lastTickSec = sec; sfx.tick(); }
+
+  if (dirtyTotal() <= 0) {
+    const ratio = clamp(timeLeft / timeMax, 0, 1);
+    clearInfo = { bonus: Math.floor(Math.max(0, timeLeft)) * 20, ratio, credits: 2 + (ratio >= 0.33 ? 1 : 0) + (ratio >= 0.66 ? 1 : 0) + (ratio >= 0.85 ? 2 : 0) };
+    runTiers.push(ratio >= 0.85 ? 85 : ratio >= 0.66 ? 66 : ratio >= 0.33 ? 33 : 0);
+    clearInfo.credits = Math.min(clearInfo.credits, MAX_CREDITS - credits);
+    score += clearInfo.bonus; credits += clearInfo.credits; updateHS(); state = 'clear'; sfx.clear();
+  } else if (timeLeft <= 0) {
+    timeLeft = 0; updateHS(); saveRun(); state = 'over'; sfx.fail();
+  }
+  updateHS();
+}
+
+function updateFx(dt) {
+  for (const p of particles) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += p.g * dt; p.life -= dt; }
+  particles = particles.filter(p => p.life > 0);
+  for (const f of floaters) { f.y -= 30 * dt; f.life -= dt; }
+  floaters = floaters.filter(f => f.life > 0);
+  for (const it of items) if (it.flash > 0) it.flash = Math.max(0, it.flash - dt);
+  if (payFlash > 0) payFlash -= dt;
+  if (declineFlash > 0) declineFlash -= dt;
+}
+
+/* ---------- Drawing ---------- */
+function drawItem(it) {
+  const { T } = it;
+  const ins = (r, c) => it.mask[r] && it.mask[r][c];
+  for (let r = 0; r < T.rows; r++) for (let c = 0; c < T.cols; c++) {
+    if (!it.mask[r][c]) continue;
+    const x = it.x + c * CS, y = it.y + r * CS;
+    ctx.fillStyle = T.color(c, r); ctx.fillRect(x, y, CS, CS);
+    if (((c + r) & 1) === 0) { ctx.fillStyle = 'rgba(0,0,0,.05)'; ctx.fillRect(x, y, CS, CS); }
+    const h = it.hp[r][c];
+    if (h > 0) {
+      const tier = Math.ceil(h);
+      ctx.globalAlpha = Math.min(1, 0.55 + 0.45 * (h - (tier - 1)));
+      ctx.fillStyle = hell ? (tier >= 3 ? '#b9b19a' : tier === 2 ? '#d6cfb8' : '#efe9d6')
+        : (it.slime[r][c] && tier === 1) ? '#5f8a2e' : tier >= 3 ? '#3f2812' : tier === 2 ? '#6b4423' : '#8d6b3a';
+      ctx.fillRect(x, y, CS, CS);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = 'rgba(0,0,0,.18)'; ctx.fillRect(x + ((c * 7 + r * 3) % 5), y + ((c * 3 + r * 5) % 5), 2, 2);
+    }
+    if (it.flash > 0) { ctx.fillStyle = `rgba(255,255,255,${it.flash})`; ctx.fillRect(x, y, CS, CS); }
+    ctx.fillStyle = '#14181c';
+    if (!ins(r, c - 1)) ctx.fillRect(x, y, 2, CS);
+    if (!ins(r, c + 1)) ctx.fillRect(x + CS - 2, y, 2, CS);
+    if (!ins(r - 1, c)) ctx.fillRect(x, y, CS, 2);
+    if (!ins(r + 1, c)) ctx.fillRect(x, y + CS - 2, CS, 2);
+  }
+  if (it.done && Math.sin(t * 5 + it.x) > 0) {
+    const sx = it.x + it.w - 4, sy = it.y + 2;
+    ctx.fillStyle = '#fff'; ctx.fillRect(sx - 1, sy - 6, 3, 13); ctx.fillRect(sx - 6, sy - 1, 13, 3);
+  }
+}
+
+function drawSprayer() {
+  const gz = SPRAYS[soapActive], k = 1 + soapActive * 0.35, S = v => Math.round(v * k);
+  const ox = Math.round(sp.x), oy = Math.round(sp.y);
+  const R = (a, b, w, h, col) => { ctx.fillStyle = col; ctx.fillRect(ox + a, oy + b, w, h); };
+  const n = 20 + soapActive * 6;   // dotted ring = the reach of the jet
+  for (let q = 0; q < n; q++) {
+    const a = q / n * Math.PI * 2 + (scrubbing ? t * 2 : 0);
+    ctx.fillStyle = scrubbing ? 'rgba(255,255,255,.85)' : 'rgba(255,255,255,.45)';
+    ctx.fillRect(ox + Math.round(Math.cos(a) * gz.R) - 2, oy + Math.round(Math.sin(a) * gz.R) - 2, 4, 4);
+  }
+  if (scrubbing) for (let j = 0; j < 4 + soapActive * 2; j++) {
+    const yy = -S(12) + Math.floor((t * 420 + j * 29) % (S(12) + 24));
+    R(-S(6) + (j % 3) * S(4), yy, 4, 10, 'rgba(191,230,255,.9)');
+  }
+  R(-S(16), -S(44), S(44), S(20), '#14181c'); R(-S(14), -S(42), S(40), S(16), '#9aa7b4'); R(-S(14), -S(42), S(40), S(4), '#d9e2ea');
+  R(-S(8), -S(26), S(12), S(15), '#14181c'); R(-S(6), -S(25), S(8), S(13), '#d9e2ea');
+  R(S(14), -S(28), S(14), S(36), '#14181c'); R(S(16), -S(26), S(10), S(32), gz.col);
+}
+
+function drawHand() {
+  const ox = Math.round(sp.x) + (scrubbing ? Math.round(Math.sin(t * 35) * 2) : 0), oy = Math.round(sp.y);
+  const R = (a, b, w, h, col) => { ctx.fillStyle = col; ctx.fillRect(ox + a, oy + b, w, h); };
+  const n = 14;
+  for (let q = 0; q < n; q++) {
+    const a = q / n * Math.PI * 2 + (scrubbing ? t * 2 : 0);
+    ctx.fillStyle = scrubbing ? 'rgba(255,200,150,.9)' : 'rgba(255,200,150,.45)';
+    ctx.fillRect(ox + Math.round(Math.cos(a) * HANDS[0].R) - 2, oy + Math.round(Math.sin(a) * HANDS[0].R) - 2, 4, 4);
+  }
+  R(-14, -6, 28, 22, '#14181c'); R(-12, -4, 24, 18, '#e0ac82');                        // palm
+  [[-12, -20], [-6, -24], [0, -24], [6, -20]].forEach(([a, b]) => { R(a - 2, b - 2, 8, 20, '#14181c'); R(a, b, 4, 16, '#e0ac82'); });   // fingers
+  R(-22, 0, 10, 12, '#14181c'); R(-20, 2, 6, 8, '#e0ac82');                              // thumb
+  R(-12, 12, 24, 3, '#c98f63');
+  if (scrubbing) { R(-6, 2, 3, 3, '#8a1b1b'); R(4, 6, 3, 3, '#8a1b1b'); }
+}
+
+function drawSponge() {
+  if (hell && state !== 'title') { drawHand(); return; }
+  if (cafe && state !== 'title') { drawSprayer(); return; }
+  // pixel-art wobble instead of rotation, so the edges stay sharp
+  const ox = Math.round(sp.x) + (scrubbing ? Math.round(Math.sin(t * 35) * 2) : 0);
+  const oy = Math.round(sp.y) + (scrubbing ? Math.round(Math.cos(t * 28) * 1) : 0);
+  const R = (a, b, w, h, col) => { ctx.fillStyle = col; ctx.fillRect(ox + a, oy + b, w, h); };
+  R(-27, -19, 54, 38, '#14181c');
+  R(-25, -17, 50, 22, '#e8d03a');
+  R(-25, 5, 50, 12, '#3f9b3f');
+  [[-18, -10], [-4, -12], [10, -8], [-10, -2], [14, -14]].forEach(([a, b]) => R(a, b, 6, 5, '#b5a01c'));
+  R(-25, -17, 50, 4, '#fff7a0');
+  [[-20, 9], [-6, 11], [8, 9], [18, 12]].forEach(([a, b]) => R(a, b, 4, 3, '#2a6f2a'));
+  if (state === 'play' || state === 'pause') {
+    const n = soapActive === 0 ? 2 : soapActive === 1 ? 5 : 8;
+    for (let k = 0; k < n; k++) R(-24 + ((k * 13 + 5) % 46), -20 + ((k * 7) % 5), 5 + (k % 3) * 2, 5, 'rgba(255,255,255,.9)');
+    if (soapActive === 2 && Math.sin(t * 8) > 0) { R(18, -26, 3, 9, '#ffe066'); R(15, -23, 9, 3, '#ffe066'); }
+  }
+}
+
+function drawDevil(x, y, s) {   // x,y = top-left of a 14x12 pixel devil head
+  const R = (c, r, w, h, col) => { ctx.fillStyle = col; ctx.fillRect(x + c * s, y + r * s, w * s, h * s); };
+  R(0, 0, 2, 4, '#14181c'); R(12, 0, 2, 4, '#14181c'); R(0, 0, 1, 3, '#7a0c0c'); R(13, 0, 1, 3, '#7a0c0c');   // horns
+  R(1, 3, 12, 9, '#14181c');
+  R(2, 3, 10, 8, '#d62d20'); R(4, 3, 6, 1, '#e8553a');
+  R(3, 5, 3, 2, '#14181c'); R(8, 5, 3, 2, '#14181c');
+  R(4, 5, 2, 1, '#ffe066'); R(8, 5, 2, 1, '#ffe066');                                                           // glowing eyes
+  R(3, 4, 3, 1, '#14181c'); R(8, 4, 3, 1, '#14181c');                                                           // angry brows
+  R(6, 7, 2, 1, '#9a1a12');
+  R(3, 9, 8, 1, '#14181c'); R(4, 9, 1, 1, '#fff'); R(6, 9, 1, 1, '#fff'); R(8, 9, 1, 1, '#fff'); R(10, 9, 1, 1, '#fff');   // grin
+  R(5, 10, 4, 1, '#14181c');
+}
+
+function drawHellHUD() {
+  drawDevil(12, 10, 3);
+  txt('HELL', 66, 20, 18, '#ff6b3a');
+  txt(HELL_LEVELS[hellIdx % 3].name, 66, 44, 13, '#ffffff');
+  txt('LOOP ' + (hellLoop + 1), 360, 20, 16, '#ffd35c', 'center');
+  const pct = clamp(Math.round(100 * dirtyTotal() / Math.max(1, startDirty)), 0, 100);
+  txt('BONES LEFT ' + pct + '%', 360, 46, 13, '#efe9d6', 'center');
+  txt('BARE HANDS   no soap, no time, no end' + (muted ? '   [MUTED]' : ''), 14, H - 6, 11, '#ffffff');
+  if (state === 'play' || state === 'pause') {
+    const q = QUIT_BTN;
+    ctx.fillStyle = '#111'; ctx.fillRect(q.x - 2, q.y - 2, q.w + 4, q.h + 4);
+    ctx.fillStyle = '#8a2a2a'; ctx.fillRect(q.x, q.y, q.w, q.h);
+    ctx.fillStyle = 'rgba(255,255,255,.25)'; ctx.fillRect(q.x, q.y, q.w, 3);
+    txt('X = ESCAPE', q.x + q.w / 2, q.y + q.h / 2 + 1, 12, '#ffffff', 'center', false);
+  }
+  txt('SCORE ' + score, W - 12, 20, 18, '#fff', 'right');
+  txt('BEST ' + Math.max(hs, score), W - 12, 44, 14, '#ffd35c', 'right');
+}
+
+function drawHUD() {
+  if (hell) { drawHellHUD(); return; }
+  const info = curInfo();
+  info.who.slice(0, 2).forEach((k, i) => drawHead(k, 12 + i * 46, 12, 5));
+  const tx = 12 + Math.min(2, info.who.length) * 46 + 8;
+  txt(cafe ? 'CAFE ' + (cafeIdx + 1) + '/3' : 'LEVEL ' + (level + 1), tx, 20, 18, '#7bd34a');
+  txt(info.name, tx, 44, 14, '#ffffff');
+  // timer
+  const ratio = clamp(timeLeft / timeMax, 0, 1);
+  txt('TIME ' + Math.ceil(Math.max(0, timeLeft)) + 's', 420, 14, 13, timeLeft <= 6 ? '#ff6b6b' : '#fff');
+  ctx.fillStyle = '#000'; ctx.fillRect(318, 24, 204, 18);
+  ctx.fillStyle = ratio > .5 ? '#5fd35f' : ratio > .25 ? '#e8c53a' : '#e85a4a';
+  ctx.fillRect(320, 26, Math.round(200 * ratio), 14);
+  ctx.fillStyle = 'rgba(255,255,255,.3)'; ctx.fillRect(320, 26, Math.round(200 * ratio), 4);
+  [[0.33, 1], [0.66, 1], [0.85, 2]].forEach(([r, v]) => {
+    const bx = 320 + Math.round(200 * r), got = ratio >= r;
+    ctx.fillStyle = got ? '#ffe066' : '#777'; ctx.fillRect(bx - 1, 22, 3, 22);
+  });
+  const pct = clamp(Math.round(100 * dirtyTotal() / startDirty), 0, 100);
+  txt('DIRT ' + pct + '%', 420, 53, 12, '#ffd35c', 'center');
+  txt((cafe ? 'SPRAYER: ' : 'SOAP: ') + gear()[soapActive].name + ' x' + gear()[soapActive].mult + '   CREDITS: ' + credits + (muted ? '   [MUTED]' : ''), 14, H - 6, 11, '#ffffff');
+  if (state === 'play' || state === 'pause' || state === 'quit') {
+    const q = QUIT_BTN;
+    ctx.fillStyle = '#111'; ctx.fillRect(q.x - 2, q.y - 2, q.w + 4, q.h + 4);
+    ctx.fillStyle = '#8a2a2a'; ctx.fillRect(q.x, q.y, q.w, q.h);
+    ctx.fillStyle = 'rgba(255,255,255,.25)'; ctx.fillRect(q.x, q.y, q.w, 3);
+    txt('X = QUIT', q.x + q.w / 2, q.y + q.h / 2 + 1, 12, '#ffffff', 'center', false);
+  }
+  txt('SCORE ' + score, W - 12, 20, 18, '#fff', 'right');
+  txt('BEST ' + Math.max(hs, score), W - 12, 44, 14, '#ffd35c', 'right');
+}
+
+function drawDeadDishwasher(x, y) {
+  ctx.fillStyle = '#14181c'; ctx.fillRect(x - 3, y - 3, 106, 116);
+  ctx.fillStyle = '#cfd3d6'; ctx.fillRect(x, y, 100, 110);
+  ctx.fillStyle = '#9ea4a9'; ctx.fillRect(x, y, 100, 16);
+  ctx.fillStyle = '#e04a4a'; ctx.fillRect(x + 8, y + 5, 6, 6);
+  ctx.fillStyle = '#555'; ctx.fillRect(x + 20, y + 5, 6, 6); ctx.fillRect(x + 32, y + 5, 6, 6);
+  ctx.fillStyle = '#2a2f35'; ctx.fillRect(x + 10, y + 26, 80, 54);
+  ctx.fillStyle = '#e04a4a';
+  [38, 64].forEach(cx => { for (let i = -8; i <= 8; i += 2) { ctx.fillRect(x + cx + i - 3, y + 47 + i - 3, 6, 6); ctx.fillRect(x + cx + i - 3, y + 47 - i - 3, 6, 6); } });
+  ctx.fillStyle = '#14181c'; ctx.fillRect(x + 36, y + 66, 28, 4);
+  ctx.fillStyle = '#7a7f84'; ctx.fillRect(x + 20, y + 92, 60, 6);
+  for (let k = 0; k < 4; k++) {
+    const yy = y - 12 - ((t * 20 + k * 18) % 70), a = 1 - ((t * 20 + k * 18) % 70) / 70;
+    ctx.fillStyle = `rgba(120,120,120,${a * .8})`; ctx.fillRect(x + 20 + k * 18 + Math.sin(t * 3 + k) * 6, yy, 12, 12);
+  }
+  txt('R.I.P. DISHWASHER', x + 50, y + 130, 12, '#ddd');
+}
+
+function drawScene(dim) {
+  ctx.drawImage(hell && state !== 'title' ? bgHell : cafe && state !== 'title' ? bgCafe : bg, 0, 0, cv.width, cv.height);
+  items.forEach(drawItem);
+  if (dim) { ctx.fillStyle = `rgba(0,0,0,${dim})`; ctx.fillRect(0, 0, W, H); }
+}
+
+function drawFx() {
+  for (const p of particles) {
+    ctx.globalAlpha = clamp(p.life / p.max, 0, 1);
+    ctx.fillStyle = p.col; ctx.fillRect(Math.round(p.x), Math.round(p.y), p.size, p.size);
+  }
+  ctx.globalAlpha = 1;
+  for (const f of floaters) { ctx.globalAlpha = clamp(f.life, 0, 1); txt(f.text, f.x, f.y, 22, '#ffe066', 'center'); }
+  ctx.globalAlpha = 1;
+}
+
+function blink() { return Math.sin(t * 5) > -0.3; }
+
+function drawHeads(who, cy, s) {
+  const total = who.length * 8 * s + (who.length - 1) * 16;
+  who.forEach((k, i) => drawHead(k, W / 2 - total / 2 + i * (8 * s + 16), cy, s));
+}
+
+function render() {
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  if (state === 'title') {
+    drawScene(0.6);
+    panel(60, 56, 680, 410);
+    txt('HAND WASH CRAFT', W / 2, 110, 54, '#7bd34a', 'center');
+    txt('The dishwasher is dead. Long live the sponge!', W / 2, 160, 15, '#ffd35c', 'center');
+    drawDeadDishwasher(110, 220);
+    const L = ['Grandma & Grandpa, then Mother-in-law,', 'then Cousin... and the mess only grows.', '',
+      'MOUSE   hold click + wiggle to scrub', 'KEYS    arrows / WASD move, SPACE scrubs', '        (wiggling scrubs faster!)',
+      'P pause  R restart  M sound  B boss key'];
+    L.push('SOAP    buy per level (start: 3 credits)');
+    L.forEach((s, i) => txt(s, 270, 205 + i * 22, 13, i < 2 ? '#ffffff' : '#c8c8c8', 'left', false));
+    txt('BEST: ' + hs, W / 2, 376, 20, '#ffd35c', 'center');
+    txt('H = top 10 highscores', W / 2, 398, 13, '#c8c8c8', 'center', false);
+    txt('SECRET AREA - CAN YOU FIND IT?', W / 2, 418, 14, '#c58cff', 'center', false);
+    if (blink()) txt('Click or press ENTER to start', W / 2, 442, 20, '#ffffff', 'center');
+  } else if (state === 'intro') {
+    drawScene(0.55);
+    const info = curInfo();
+    panel(80, 50, 640, 430);
+    txt('PLAYER: ' + nm(), 100, 70, 13, '#ffd35c', 'left', false);
+    txt('X = quit game', 700, 70, 13, '#ff8a8a', 'right', false);
+    txt(cafe ? 'CAFE ' + (cafeIdx + 1) + ' OF 3' : 'LEVEL ' + (level + 1), W / 2, 85, 32, '#7bd34a', 'center');
+    drawHeads(info.who, 105, 5);
+    txt(info.name, W / 2, 170, 24, '#ffffff', 'center');
+    txt(info.intro, W / 2, 198, 15, '#ffd35c', 'center', false);
+    txt(items.length + ' dishes - ' + timeMax + 's - fast clears earn bonus credits', W / 2, 222, 14, '#c8c8c8', 'center', false);
+    gear().forEach((s, i) => {
+      const x = cardX(i), y = CARD_Y, ok = canBuy(i), sel = soapSel === i;
+      ctx.globalAlpha = ok ? 1 : 0.4;
+      ctx.fillStyle = sel ? s.col : '#111'; ctx.fillRect(x - 4, y - 4, CARD_W + 8, CARD_H + 8);
+      ctx.fillStyle = '#4a4a4a'; ctx.fillRect(x, y, CARD_W, CARD_H);
+      ctx.fillStyle = '#262626'; ctx.fillRect(x + 4, y + 4, CARD_W - 8, CARD_H - 8);
+      if (cafe) {   // pixel spray gun, bigger for bigger sprayers
+        const z = 1 + i * 0.35, Z = v => Math.round(v * z);
+        ctx.fillStyle = '#14181c'; ctx.fillRect(x + 10, y + 12, Z(30), Z(16)); ctx.fillRect(x + 10 + Z(18), y + 12, Z(10), Z(30));
+        ctx.fillStyle = '#9aa7b4'; ctx.fillRect(x + 12, y + 14, Z(26), Z(12)); ctx.fillStyle = s.col; ctx.fillRect(x + 12 + Z(18), y + 14, Z(6), Z(26));
+        ctx.fillStyle = '#d9e2ea'; ctx.fillRect(x + 12, y + 28, Z(8), Z(8));
+      } else {
+      // pixel soap bottle
+      ctx.fillStyle = '#14181c'; ctx.fillRect(x + 12, y + 16, 26, 38);
+      ctx.fillStyle = s.col; ctx.fillRect(x + 14, y + 26, 22, 26);
+      ctx.fillStyle = '#e8e8e8'; ctx.fillRect(x + 20, y + 10, 10, 8); ctx.fillStyle = '#fff'; ctx.fillRect(x + 17, y + 32, 16, 8);
+      }
+      for (let k = 0; k <= i; k++) { ctx.fillStyle = '#fff'; ctx.fillRect(x + 8 + k * 10, y + 60, 6, 6); }
+      txt('[' + (i + 1) + '] ' + s.name, x + 46, y + 22, 13, s.col, 'left');
+      txt(s.label, x + 46, y + 46, 13, '#ffffff', 'left', false);
+      txt('COST: ' + s.cost, x + CARD_W / 2, y + 90, 17, ok ? '#ffe066' : '#ff6b6b', 'center');
+      txt(sel ? 'SELECTED' : (ok ? 'click to select' : 'too expensive'), x + CARD_W / 2, y + 112, 11, sel ? s.col : '#a0a0a0', 'center', false);
+      ctx.globalAlpha = 1;
+    });
+    txt('CREDITS: ' + credits + '   (after buying: ' + (credits - (canBuy(soapSel) ? gear()[soapSel].cost : 0)) + ')', W / 2, 392, 14, '#ffe066', 'center');
+    const b = START_BTN;
+    ctx.fillStyle = '#111'; ctx.fillRect(b.x - 4, b.y - 4, b.w + 8, b.h + 8);
+    ctx.fillStyle = blink() ? '#5fbf3f' : '#4aa32f'; ctx.fillRect(b.x, b.y, b.w, b.h);
+    ctx.fillStyle = 'rgba(255,255,255,.3)'; ctx.fillRect(b.x, b.y, b.w, 5);
+    txt('START WASHING', b.x + b.w / 2, b.y + b.h / 2 + 1, 15, '#ffffff', 'center');
+    txt(cafe ? '1/2/3 pick sprayer - ENTER start - C buy credits' : '1/2/3 pick soap - ENTER start - C buy credits', W / 2, 466, 12, '#a0a0a0', 'center', false);
+    const bb = BUY_BTN;
+    ctx.fillStyle = '#111'; ctx.fillRect(bb.x - 3, bb.y - 3, bb.w + 6, bb.h + 6);
+    ctx.fillStyle = '#ffc439'; ctx.fillRect(bb.x, bb.y, bb.w, bb.h);
+    txt('BUY CREDITS', bb.x + bb.w / 2, bb.y + bb.h / 2 + 1, 12, '#003087', 'center', false);
+  } else if (state === 'pay') {
+    const P = (s, x, y, size, col, al = 'left', bold = true, ital = false) => {
+      ctx.font = `${ital ? 'italic ' : ''}${bold ? 'bold ' : ''}${size}px Arial, sans-serif`;
+      ctx.textAlign = al; ctx.textBaseline = 'middle'; ctx.fillStyle = col;
+      ctx.save(); ctx.setTransform(SX, 0, 0, SY, 0, 0); ctx.fillText(s, x, y); ctx.restore();
+    };
+    ctx.fillStyle = '#f0f2f5'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, 64); ctx.fillStyle = '#d8dde3'; ctx.fillRect(0, 64, W, 2);
+    P('Pay', 30, 34, 32, '#003087', 'left', true, true);
+    ctx.font = 'italic bold 32px Arial, sans-serif';
+    P('Pow', 30 + ctx.measureText('Pay').width, 34, 32, '#009cde', 'left', true, true);
+    P('Secure checkout (not really)', W - 30, 34, 14, '#6b7280', 'right', false);
+    ctx.fillStyle = '#d8dde3'; ctx.fillRect(148, 88, 504, 394);
+    ctx.fillStyle = '#fff'; ctx.fillRect(150, 90, 500, 390);
+    P('Buy credits', W / 2, 125, 26, '#111827', 'center');
+    ctx.fillStyle = '#e5e7eb'; ctx.fillRect(190, 155, 420, 2);
+    P('Hand Wash Craft - ' + basket + ' x credit (' + CREDIT_PRICE + ' kr each)', 190, 185, 16, '#374151', 'left', false); P(basket * CREDIT_PRICE + ',00 kr', 610, 185, 16, '#374151', 'right', false);
+    P('Total', 190, 215, 16, '#111827'); P(basket * CREDIT_PRICE + ',00 kr', 610, 215, 16, '#111827', 'right');
+    ctx.fillStyle = '#e5e7eb'; ctx.fillRect(190, 235, 420, 2);
+    const full = credits + basket >= MAX_CREDITS;
+    P('PayPow credits: ' + basket, W / 2, 262, 20, '#003087', 'center');
+    const a = PAY_ADD;
+    ctx.fillStyle = '#ffc439'; ctx.fillRect(a.x, a.y, a.w, a.h);
+    ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.fillRect(a.x, a.y, a.w, 6);
+    P('Add 1 credit for ' + CREDIT_PRICE + ' kr', a.x + a.w / 2, a.y + a.h / 2, 18, '#003087', 'center');
+    if (payFlash > 0) P('+1 credit added!', W / 2, 355, 18, '#16a34a', 'center');
+    else if (declineFlash > 0) P('Payment declined. Please try again later.', W / 2, 355, 15, '#dc2626', 'center');
+    else if (full) P('Maximum is ' + MAX_CREDITS + ' credits - go wash some dishes!', W / 2, 355, 14, '#dc2626', 'center', false);
+    const bk = PAY_BACK;
+    ctx.fillStyle = '#e5e7eb'; ctx.fillRect(bk.x, bk.y, bk.w, bk.h);
+    ctx.fillStyle = '#fff'; ctx.fillRect(bk.x + 2, bk.y + 2, bk.w - 4, bk.h - 4);
+    P('Back', bk.x + bk.w / 2, bk.y + bk.h / 2, 16, '#003087', 'center');
+    P('Parody screen - no real money or payment details involved.', W / 2, 462, 12, '#9ca3af', 'center', false);
+  } else if (state === 'name') {
+    drawScene(0.6);
+    panel(150, 130, 500, 270);
+    txt('WHO IS WASHING?', W / 2, 175, 32, '#7bd34a', 'center');
+    txt('Enter your name:', W / 2, 218, 16, '#c8c8c8', 'center', false);
+    ctx.fillStyle = '#7a7a7a'; ctx.fillRect(218, 243, 364, 48);
+    ctx.fillStyle = '#111'; ctx.fillRect(221, 246, 358, 42);
+    txt(playerName + (blink() ? '_' : ' '), W / 2, 268, 26, '#ffffff', 'center', false);
+    const nb = NAME_BTN;
+    ctx.fillStyle = '#111'; ctx.fillRect(nb.x - 4, nb.y - 4, nb.w + 8, nb.h + 8);
+    ctx.fillStyle = '#5fbf3f'; ctx.fillRect(nb.x, nb.y, nb.w, nb.h);
+    ctx.fillStyle = 'rgba(255,255,255,.3)'; ctx.fillRect(nb.x, nb.y, nb.w, 5);
+    txt('START', nb.x + nb.w / 2, nb.y + nb.h / 2 + 1, 18, '#ffffff', 'center');
+    txt('ENTER to start - Esc to go back - max 12 characters', W / 2, 380, 12, '#a0a0a0', 'center', false);
+  } else if (state === 'scores') {
+    drawScene(0.65);
+    panel(60, 40, 680, 440);
+    txt('TOP 10 SPEED WASHERS', W / 2, 78, 30, '#ffd35c', 'center');
+    txt('#', 90, 113, 13, '#a0a0a0', 'left', false); txt('NAME', 125, 113, 13, '#a0a0a0', 'left', false);
+    txt('SCORE', 455, 113, 13, '#a0a0a0', 'right', false); txt('SPEED PER LEVEL', 500, 113, 13, '#a0a0a0', 'left', false);
+    const list = loadTop();
+    if (!list.length) txt('No scores yet - go wash some dishes!', W / 2, 250, 18, '#c8c8c8', 'center', false);
+    list.forEach((e, i) => {
+      const y = 142 + i * 27, hl = e.t === lastEntryT;
+      if (hl) { ctx.fillStyle = 'rgba(255,224,102,.18)'; ctx.fillRect(78, y - 13, 644, 26); }
+      txt((i + 1) + '.', 90, y, 15, '#c8c8c8', 'left', false);
+      txt(e.name + (e.job ? ' *' : ''), 125, y, 16, hl ? '#ffe066' : '#ffffff', 'left', false);
+      txt(String(e.score), 455, y, 16, '#7bd34a', 'right', false);
+      const tr = e.tiers.slice(-10);
+      tr.forEach((tv, k) => {
+        ctx.fillStyle = '#14181c'; ctx.fillRect(500 + k * 20, y - 9, 18, 18);
+        ctx.fillStyle = TIER_COL[tv] || '#666'; ctx.fillRect(501 + k * 20, y - 8, 16, 16);
+      });
+      if (e.tiers.length === 0) txt('no level cleared', 500, y, 12, '#888888', 'left', false);
+      if (e.tiers.length > 10) txt('+' + (e.tiers.length - 10), 705, y, 11, '#c8c8c8', 'left', false);
+    });
+    [[85, '85%+ time left'], [66, '66%+'], [33, '33%+'], [0, 'under 33%']].forEach(([k, label], i) => {
+      const x = 110 + i * 150;
+      ctx.fillStyle = '#14181c'; ctx.fillRect(x, 427, 18, 18); ctx.fillStyle = TIER_COL[k]; ctx.fillRect(x + 1, 428, 16, 16);
+      txt(label, x + 26, 436, 12, '#c8c8c8', 'left', false);
+    });
+    txt('Each square = one level, colored by how fast it was cleared', W / 2, 456, 12, '#a0a0a0', 'center', false);
+    if (list.some(e => e.job)) txt('* = got the restaurant job', W / 2, 494, 12, '#ffd35c', 'center', false);
+    if (blink()) txt('Click or press Esc / ENTER to go back', W / 2, 470, 12, '#ffffff', 'center', false);
+  } else {
+    drawScene(0);
+    drawFx();
+    if (state === 'play' || state === 'pause') drawSponge();
+    drawHUD();
+    if (state === 'pause') {
+      ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(0, 0, W, H);
+      panel(200, 190, 400, 150);
+      txt('PAUSED', W / 2, 235, 40, '#ffffff', 'center');
+      txt('P / Esc / click: resume', W / 2, 282, 13, '#c8c8c8', 'center', false);
+      txt('R restart - X quit', W / 2, 306, 13, '#c8c8c8', 'center', false);
+    } else if (state === 'quit') {
+      ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(0, 0, W, H);
+      panel(180, 170, 440, 190);
+      txt('QUIT THE GAME?', W / 2, 212, 30, '#ff6b6b', 'center');
+      txt('Score ' + score + ' goes on the highscore list.', W / 2, 252, 13, '#c8c8c8', 'center', false);
+      [[QUIT_YES, '#8a2a2a', 'YES (Y)'], [QUIT_NO, '#3f8f3f', 'NO (Esc)']].forEach(([b, col, label]) => {
+        ctx.fillStyle = '#111'; ctx.fillRect(b.x - 4, b.y - 4, b.w + 8, b.h + 8);
+        ctx.fillStyle = col; ctx.fillRect(b.x, b.y, b.w, b.h);
+        ctx.fillStyle = 'rgba(255,255,255,.3)'; ctx.fillRect(b.x, b.y, b.w, 5);
+        txt(label, b.x + b.w / 2, b.y + b.h / 2 + 1, 16, '#ffffff', 'center');
+      });
+    } else if (state === 'clear') {
+      ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(0, 0, W, H);
+      const info = curInfo(), nx = nextInfo();
+      panel(100, 90, 600, 350);
+      txt('Well done, ' + nm() + '!', W / 2, 108, 16, '#ffd35c', 'center', false);
+      txt('X = quit game', 690, 108, 12, '#ff8a8a', 'right', false);
+      txt(cafe ? 'CAFE CLEARED!' : 'LEVEL CLEARED!', W / 2, 138, 40, '#7bd34a', 'center');
+      drawHeads(info.who, 165, 6);
+      txt(info.done, W / 2, 232, 16, '#ffd35c', 'center', false);
+      txt('Time bonus: +' + clearInfo.bonus, W / 2, 262, 18, '#ffffff', 'center');
+      txt('Score: ' + score + (score >= hs && score > runStartHS ? '   NEW BEST!' : '   Best: ' + hs), W / 2, 292, 20, '#ffe066', 'center');
+      txt('Credits earned: +' + clearInfo.credits + '  (total ' + credits + ')', W / 2, 322, 18, '#7bd34a', 'center');
+      txt('Next up: ' + nx.name, W / 2, 357, 18, '#c8c8c8', 'center', false);
+      const fr = clearInfo.ratio || 0;
+      txt(fr >= 0.85 ? 'LIGHTNING FAST! +2 speed bonus (85%+ time left)' : 'Speed bonus: 33% left +1 / 66% left +1 / 85% left +2', W / 2, 380, 12, fr >= 0.85 ? '#ffe066' : '#a0a0a0', 'center', false);
+      if (blink()) txt('Click or press ENTER to continue', W / 2, 412, 18, '#ffffff', 'center');
+    } else if (state === 'over') {
+      ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(0, 0, W, H);
+      panel(120, 120, 560, 290);
+      txt("TIME'S UP!", W / 2, 170, 48, '#ff5555', 'center');
+      txt('The dishes won this round, ' + nm() + '.', W / 2, 218, 15, '#c8c8c8', 'center', false);
+      txt('Reached level ' + (level + 1) + ': ' + curInfo().name, W / 2, 252, 16, '#ffffff', 'center', false);
+      txt('Score: ' + score, W / 2, 292, 26, '#ffe066', 'center');
+      txt(score > runStartHS ? 'NEW BEST SCORE!' : 'Best: ' + hs, W / 2, 326, 18, score > runStartHS ? '#7bd34a' : '#ffd35c', 'center');
+      if (lastRank) txt('You made the top 10 - rank #' + lastRank + '!', W / 2, 352, 16, '#ffe066', 'center', false);
+      if (blink()) txt('Click or press ENTER to try again', W / 2, 380, 18, '#ffffff', 'center');
+      txt('H = top 10 highscores', W / 2, 398, 12, '#a0a0a0', 'center', false);
+    } else if (state === 'offer') {
+      ctx.fillStyle = 'rgba(0,0,0,.7)'; ctx.fillRect(0, 0, W, H);
+      panel(90, 70, 620, 380);
+      txt('JOB OFFER!', W / 2, 112, 36, '#ffd35c', 'center');
+      drawHeads(['owner'], 140, 6);
+      txt('"I watched you wash. Come work at my cafe!"', W / 2, 215, 14, '#ffffff', 'center', false);
+      txt('Wash with a SPRAYER instead of a sponge.', W / 2, 245, 14, '#7bd34a', 'center', false);
+      txt('3 cafes, each one bigger than the last.', W / 2, 270, 14, '#c8c8c8', 'center', false);
+      txt('Beat them all and a restaurant will hire you!', W / 2, 295, 14, '#ffd35c', 'center', false);
+      [[OFFER_YES, '#3f8f3f', 'TAKE THE JOB (Y)'], [OFFER_NO, '#8a2a2a', 'NO THANKS (N)']].forEach(([b, col, label]) => {
+        ctx.fillStyle = '#111'; ctx.fillRect(b.x - 4, b.y - 4, b.w + 8, b.h + 8);
+        ctx.fillStyle = col; ctx.fillRect(b.x, b.y, b.w, b.h);
+        ctx.fillStyle = 'rgba(255,255,255,.3)'; ctx.fillRect(b.x, b.y, b.w, 5);
+        txt(label, b.x + b.w / 2, b.y + b.h / 2 + 1, 14, '#ffffff', 'center');
+      });
+      txt('Say no and you keep washing at home.', W / 2, 420, 12, '#a0a0a0', 'center', false);
+    } else if (state === 'rest') {
+      ctx.fillStyle = 'rgba(0,0,0,.7)'; ctx.fillRect(0, 0, W, H);
+      panel(90, 70, 620, 380);
+      txt('THE RESTAURANT CALLS!', W / 2, 112, 32, '#ffd35c', 'center');
+      drawHeads(RESTAURANT.who, 140, 6);
+      txt('"The Golden Fork Restaurant wants to hire you!"', W / 2, 215, 14, '#ffffff', 'center', false);
+      txt('Do you want to take the job?', W / 2, 250, 20, '#7bd34a', 'center');
+      txt('Think carefully, ' + nm() + '...', W / 2, 285, 13, '#c8c8c8', 'center', false);
+      [[OFFER_YES, '#3f8f3f', 'YES, I TAKE IT (Y)'], [OFFER_NO, '#8a2a2a', 'NO WAY (N)']].forEach(([b, col, label]) => {
+        ctx.fillStyle = '#111'; ctx.fillRect(b.x - 4, b.y - 4, b.w + 8, b.h + 8);
+        ctx.fillStyle = col; ctx.fillRect(b.x, b.y, b.w, b.h);
+        ctx.fillStyle = 'rgba(255,255,255,.3)'; ctx.fillRect(b.x, b.y, b.w, 5);
+        txt(label, b.x + b.w / 2, b.y + b.h / 2 + 1, 14, '#ffffff', 'center');
+      });
+    } else if (state === 'job') {   // parody burger joint
+      ctx.fillStyle = '#7ec8f0'; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = '#8fd45a'; ctx.fillRect(0, 400, W, 120);
+      ctx.fillStyle = '#555'; ctx.fillRect(0, 440, W, 80);
+      for (let k = 0; k < 8; k++) { ctx.fillStyle = '#e8e8e8'; ctx.fillRect(k * 110 + 20, 478, 60, 6); }
+      ctx.fillStyle = '#14181c'; ctx.fillRect(110, 196, 580, 214);
+      ctx.fillStyle = '#d02a1f'; ctx.fillRect(114, 200, 572, 206);
+      ctx.fillStyle = '#ffd21f'; ctx.fillRect(114, 200, 572, 18);
+      ctx.fillStyle = '#9cdcff'; ctx.fillRect(150, 260, 200, 100); ctx.fillRect(450, 260, 200, 100);
+      ctx.fillStyle = '#14181c'; [150, 450].forEach(x => { ctx.fillRect(x - 3, 257, 206, 3); ctx.fillRect(x - 3, 360, 206, 3); ctx.fillRect(x - 3, 257, 3, 106); ctx.fillRect(x + 200, 257, 3, 106); ctx.fillRect(x + 99, 257, 3, 106); });
+      ctx.fillStyle = '#5a2a14'; ctx.fillRect(360, 290, 80, 120); ctx.fillStyle = '#14181c'; ctx.fillRect(397, 290, 6, 120);
+      // sign pole + golden double arch (parody "M")
+      for (let q = 0; q <= 40; q++) {
+        const a = Math.PI + q / 40 * Math.PI;
+        [-30, 30].forEach(cx => {
+          ctx.fillStyle = '#ffd21f';
+          for (let th = 0; th < 3; th++) ctx.fillRect(Math.round(W / 2 + cx + Math.cos(a) * (30 - th * 3)) - 2, Math.round(190 + Math.sin(a) * (66 - th * 3)) - 2, 5, 5);
+        });
+      }
+      ctx.fillStyle = '#ffd21f'; ctx.fillRect(W / 2 - 62, 188, 10, 8); ctx.fillRect(W / 2 + 52, 188, 10, 8); ctx.fillRect(W / 2 - 5, 188, 10, 8);
+      txt('McDOODLES', W / 2, 232, 26, '#ffffff', 'center');
+      // burger + fries
+      ctx.fillStyle = '#14181c'; ctx.fillRect(46, 420, 64, 46);
+      ctx.fillStyle = '#e0a040'; ctx.fillRect(48, 422, 60, 14); ctx.fillStyle = '#6b3a1c'; ctx.fillRect(48, 438, 60, 8);
+      ctx.fillStyle = '#5fbf3f'; ctx.fillRect(48, 436, 60, 3); ctx.fillStyle = '#e0a040'; ctx.fillRect(48, 448, 60, 16);
+      ctx.fillStyle = '#14181c'; ctx.fillRect(696, 420, 50, 46);
+      ctx.fillStyle = '#d02a1f'; ctx.fillRect(698, 440, 46, 24); ctx.fillStyle = '#ffd21f'; for (let k = 0; k < 6; k++) ctx.fillRect(700 + k * 7, 424, 5, 18);
+      // speech
+      panel(190, 30, 420, 52);
+      txt('"Welcome aboard, ' + nm() + '! Fries with that?"', W / 2, 56, 14, '#ffffff', 'center', false);
+      txt('Final score: ' + score + (lastRank ? '   (top 10 - rank #' + lastRank + ')' : ''), W / 2, 424, 16, '#14181c', 'center', false);
+      txt('You work at McDoodles now. (Parody - not a real company)', W / 2, 452, 12, '#ffffff', 'center', false);
+      txt('CHEAT CODES:  Q = 10 sec super fast (once per round)', W / 2, 474, 12, '#ffd21f', 'center', false);
+      txt('Å on the PayPow page = buy credits (C in the shop)', W / 2, 492, 12, '#ffd21f', 'center', false);
+      if (blink()) txt('Click or press ENTER for the highscore list', W / 2, 512, 14, '#ffffff', 'center', false);
+    } else if (state === 'devil') {
+      ctx.fillStyle = 'rgba(30,0,0,.78)'; ctx.fillRect(0, 0, W, H);
+      const fl = Math.sin(t * 9) > 0 ? 1 : 0;
+      ctx.fillStyle = fl ? 'rgba(255,120,20,.25)' : 'rgba(255,60,20,.18)'; ctx.fillRect(0, 380, W, 140);
+      panel(90, 40, 620, 440);
+      drawDevil(W / 2 - 84, 70 + (fl ? 2 : 0), 12);
+      txt('WELCOME TO HELL!', W / 2, 250, 34, '#ff6b3a', 'center');
+      txt('"You said NO to the job? Hahaha... bold."', W / 2, 296, 14, '#ffffff', 'center', false);
+      txt('Scrub the bones out of the cells. BARE HANDS only.', W / 2, 326, 14, '#efe9d6', 'center', false);
+      txt('3 cell blocks, then it all begins again. Forever.', W / 2, 352, 14, '#efe9d6', 'center', false);
+      txt('(The only way out is X.)', W / 2, 386, 13, '#ffd35c', 'center', false);
+      txt('CHEAT CODES:  Q = 10 sec super fast (once per round)', W / 2, 410, 12, '#ffd35c', 'center', false);
+      txt('Å on the PayPow page = buy credits (C in the shop)', W / 2, 430, 12, '#ffd35c', 'center', false);
+      if (blink()) txt('Click or press ENTER to start scrubbing', W / 2, 458, 16, '#ffffff', 'center');
+    } else if (state === 'hclear') {
+      ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(0, 0, W, H);
+      panel(160, 150, 480, 220);
+      txt('CELL BLOCK CLEARED!', W / 2, 190, 28, '#ff6b3a', 'center');
+      txt('+' + (100 * (1 + hellLoop)) + ' points   Score: ' + score, W / 2, 232, 16, '#ffe066', 'center', false);
+      txt('Next: ' + HELL_LEVELS[(hellIdx + 1) % 3].name, W / 2, 268, 14, '#efe9d6', 'center', false);
+      txt('...the bones are already growing back.', W / 2, 296, 12, '#a0a0a0', 'center', false);
+      if (blink()) txt('Click or press ENTER to continue', W / 2, 336, 16, '#ffffff', 'center');
+    }
+  }
+  if (state === 'title') drawSponge();
+}
+
+/* ---------- Input ---------- */
+function mpos(e) {
+  const r = cv.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height };
+}
+cv.addEventListener('pointermove', e => { const p = mpos(e); sp.x = clamp(p.x, 0, W); sp.y = clamp(p.y, HUD + 4, H); });
+cv.addEventListener('pointerdown', e => {
+  if (boss) return;
+  const p = mpos(e); sp.x = clamp(p.x, 0, W); sp.y = clamp(p.y, HUD + 4, H);
+  audio();
+  if ((state === 'play' || state === 'pause') && hit(p, QUIT_BTN)) { askQuit(); return; }
+  mouseDown = true;
+  try { cv.setPointerCapture(e.pointerId); } catch (_) {}
+  if (state === 'intro') {
+    for (let i = 0; i < gear().length; i++) if (p.x >= cardX(i) && p.x <= cardX(i) + CARD_W && p.y >= CARD_Y && p.y <= CARD_Y + CARD_H) { selectSoap(i); return; }
+    const b = START_BTN;
+    if (hit(p, b)) startPlay();
+    else if (hit(p, BUY_BTN)) openPay();
+  } else if (state === 'offer') {
+    if (hit(p, OFFER_YES)) acceptOffer(); else if (hit(p, OFFER_NO)) declineOffer();
+  } else if (state === 'rest') {
+    if (hit(p, OFFER_YES)) takeRestaurantJob(); else if (hit(p, OFFER_NO)) refuseRestaurantJob();
+  } else if (state === 'quit') {
+    if (hit(p, QUIT_YES)) doQuit(); else if (hit(p, QUIT_NO)) cancelQuit();
+  } else if (state === 'name') {
+    if (hit(p, NAME_BTN)) confirmName();
+  } else if (state === 'scores') {
+    closeScores();
+  } else if (state === 'pay') {
+    if (hit(p, PAY_ADD)) { declineFlash = 1.5; payFlash = 0; tone(160, 0.15, 'sawtooth', 0.04); }   // the visible button never pays out
+    else if (hit(p, PAY_BACK)) closePay();
+  } else if (state === 'pause') { /* clicking the window must not restart the clock: use P / Esc */
+  } else if (state !== 'play') action();
+});
+['pointerup', 'pointercancel'].forEach(ev => cv.addEventListener(ev, () => { mouseDown = false; }));
+cv.addEventListener('contextmenu', e => e.preventDefault());
+
+addEventListener('keydown', e => {
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+  if (e.code === 'KeyB' && (state !== 'name' || boss)) { if (!e.repeat) toggleBoss(); return; }
+  if (boss) return;
+  audio();
+  if (state === 'name' && e.key !== 'Process') { if (!e.repeat || e.code === 'Backspace') nameKey(e); return; }
+  if (e.repeat) return;
+  keys[e.code] = true;
+  if (state === 'quit') {
+    if (e.code === 'Enter' || e.code === 'KeyY') doQuit();
+    else if (e.code === 'Escape' || e.code === 'KeyN' || e.code === 'Backspace') cancelQuit();
+    return;
+  }
+  if (state === 'offer') {
+    if (e.code === 'KeyY' || e.code === 'Enter') acceptOffer();
+    else if (e.code === 'KeyN' || e.code === 'Escape' || e.code === 'Backspace') declineOffer();
+    return;
+  }
+  if (state === 'rest') {
+    if (e.code === 'KeyY' || e.code === 'Enter') takeRestaurantJob();
+    else if (e.code === 'KeyN' || e.code === 'Escape' || e.code === 'Backspace') refuseRestaurantJob();
+    return;
+  }
+  if (e.code === 'KeyX') { askQuit(); return; }
+  if (state === 'scores') { if (['Escape', 'Enter', 'Space', 'Backspace'].includes(e.code)) closeScores(); return; }
+  if ((state === 'title' || state === 'over') && e.code === 'KeyH') { openScores(); return; }
+  if (e.code === 'KeyM') { muted = !muted; return; }
+  if (e.code === 'KeyR') { if (state === 'play' || state === 'pause') askQuit(); else startGame(); return; }   // mid-run: ask first, like X
+  if (e.code === 'KeyQ' && state === 'play') { activateSecret(); return; }
+  if (state === 'pay') {
+    if (e.key === 'å' || e.key === 'Å') addCredit();
+    else if (e.code === 'Escape' || e.code === 'Backspace') closePay();
+    return;
+  }
+  if (state === 'intro' && e.code === 'KeyC') { openPay(); return; }
+  if (e.code === 'KeyP' || e.code === 'Escape') {
+    if (state === 'play') state = 'pause'; else if (state === 'pause') state = 'play';
+    return;
+  }
+  if (state === 'intro') {
+    if (e.code === 'Digit1' || e.code === 'Numpad1') selectSoap(0);
+    else if (e.code === 'Digit2' || e.code === 'Numpad2') selectSoap(1);
+    else if (e.code === 'Digit3' || e.code === 'Numpad3') selectSoap(2);
+    else if ((e.code === 'ArrowLeft' || e.code === 'KeyA') && soapSel > 0) selectSoap(soapSel - 1);
+    else if ((e.code === 'ArrowRight' || e.code === 'KeyD') && soapSel < gear().length - 1) selectSoap(soapSel + 1);
+  }
+  if ((e.code === 'Enter' || e.code === 'Space') && state !== 'play') action();
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+addEventListener('blur', () => {
+  for (const k in keys) keys[k] = false;
+  mouseDown = false;
+  if (state === 'play') state = 'pause';
+});
+
+/* ---------- Boss key (B): fake spreadsheet ---------- */
+let boss = false;
+function buildBoss() {
+  const c = document.createElement('canvas'); c.width = cv.width; c.height = cv.height;
+  const g = c.getContext('2d');
+  g.scale(SX, SY);
+  const F = (s, b) => `${b ? 'bold ' : ''}${s}px Calibri, Arial, sans-serif`;
+  const T = (s, x, y, font, col, al = 'left') => { g.font = font; g.fillStyle = col; g.textAlign = al; g.textBaseline = 'middle'; g.fillText(s, x, y); };
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+  // title bar + tabs
+  g.fillStyle = '#217346'; g.fillRect(0, 0, W, 46);
+  T('Budget_Q4_Forecast.xlsx - Excel', W / 2, 12, F(12), '#fff', 'center');
+  T('–        ▢        ✕', W - 14, 12, F(12), '#fff', 'right');
+  [['File', 12], ['Home', 56], ['Insert', 106], ['Page Layout', 156], ['Formulas', 236], ['Data', 298], ['Review', 344], ['View', 398]].forEach(([s, x]) => {
+    if (s === 'Home') { g.fillStyle = '#f3f3f3'; g.fillRect(x - 8, 26, 50, 20); T(s, x + 17, 36, F(12, true), '#217346', 'center'); }
+    else T(s, x, 36, F(12), '#fff');
+  });
+  // ribbon
+  g.fillStyle = '#f3f3f3'; g.fillRect(0, 46, W, 54);
+  g.fillStyle = '#d0d0d0'; g.fillRect(0, 99, W, 1);
+  const groups = [[8, 'Clipboard', 80], [96, 'Font', 170], [274, 'Alignment', 130], [412, 'Number', 110], [530, 'Styles', 120], [658, 'Cells', 70], [736, 'Editing', 60]];
+  groups.forEach(([x, name, w], gi) => {
+    T(name, x + w / 2, 91, F(10), '#666', 'center');
+    g.fillStyle = '#d0d0d0'; g.fillRect(x + w + 3, 50, 1, 46);
+    if (gi === 1) {
+      g.fillStyle = '#fff'; g.strokeStyle = '#bbb';
+      g.fillRect(x + 4, 52, 100, 16); g.strokeRect(x + 4.5, 52.5, 100, 16); T('Calibri', x + 9, 61, F(11), '#222');
+      g.fillRect(x + 110, 52, 36, 16); g.strokeRect(x + 110.5, 52.5, 36, 16); T('11', x + 116, 61, F(11), '#222');
+      T('B', x + 8, 80, F(13, true), '#222'); T('I', x + 28, 80, 'italic 13px Calibri, Arial, sans-serif', '#222');
+      T('U', x + 46, 80, F(13), '#222'); g.fillStyle = '#ffd966'; g.fillRect(x + 70, 74, 18, 12); g.fillStyle = '#c00000'; g.fillRect(x + 100, 74, 18, 12);
+    } else {
+      const cols = ['#217346', '#4472c4', '#ed7d31', '#a5a5a5', '#ffc000'];
+      for (let k = 0; k < Math.max(2, Math.floor(w / 36)); k++) { g.fillStyle = cols[(gi + k) % cols.length]; g.fillRect(x + 6 + k * 34, 54, 26, 24); g.fillStyle = 'rgba(255,255,255,.35)'; g.fillRect(x + 6 + k * 34, 54, 26, 6); }
+    }
+  });
+  // formula bar
+  g.fillStyle = '#fff'; g.fillRect(0, 100, W, 24);
+  g.strokeStyle = '#c8c8c8'; g.strokeRect(4.5, 103.5, 62, 17); g.strokeRect(96.5, 103.5, W - 102, 17);
+  T('G5', 12, 112, F(12), '#222'); T('fx', 76, 112, 'italic 12px Calibri, Arial, sans-serif', '#666');
+  T('=SUM(C5:F5)', 104, 112, F(12), '#222');
+  // grid
+  const cw = [100, 100, 90, 90, 90, 90, 100, 100], RH = 19, X0 = 34, Y0 = 124 + 18;
+  const letters = 'ABCDEFGH';
+  g.fillStyle = '#e6e6e6'; g.fillRect(0, 124, W, 18); g.fillRect(0, 124, X0, 394 - 0);
+  let seed = 7; const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const regions = ['North', 'South', 'East', 'West'], prods = ['Widgets', 'Gadgets', 'Gizmos', 'Sprockets'];
+  const rows = [['Region', 'Product', 'Q1', 'Q2', 'Q3', 'Q4', 'Total', 'Growth']];
+  const sums = [0, 0, 0, 0];
+  regions.forEach(r => prods.forEach(p => {
+    const q = [0, 1, 2, 3].map(() => Math.round((12000 + rand() * 86000) / 10) * 10);
+    q.forEach((v, i) => sums[i] += v);
+    const tot = q.reduce((a, b) => a + b, 0), gr = (q[3] / q[0] - 1) * 100;
+    rows.push([r, p, ...q.map(v => v.toLocaleString('en-US')), tot.toLocaleString('en-US'), (gr >= 0 ? '' : '-') + Math.abs(gr).toFixed(1) + '%']);
+  }));
+  const gt = sums.reduce((a, b) => a + b, 0);
+  rows.push(['Total', '', ...sums.map(v => v.toLocaleString('en-US')), gt.toLocaleString('en-US'), ((sums[3] / sums[0] - 1) * 100).toFixed(1) + '%']);
+  const selCol = 6, selRow = 4;
+  let x = X0;
+  cw.forEach((w, ci) => {
+    if (ci === selCol) { g.fillStyle = '#d3d3d3'; g.fillRect(x, 124, w, 18); }
+    T(letters[ci], x + w / 2, 133, F(12), ci === selCol ? '#217346' : '#444', 'center');
+    g.fillStyle = '#c6c6c6'; g.fillRect(x + w - 1, 124, 1, 18);
+    x += w;
+  });
+  rows.forEach((row, ri2) => {
+    const y = Y0 + ri2 * RH;
+    if (ri2 === selRow) { g.fillStyle = '#d3d3d3'; g.fillRect(0, y, X0, RH); }
+    T(String(ri2 + 1), X0 / 2, y + RH / 2, F(11), ri2 === selRow ? '#217346' : '#444', 'center');
+    g.fillStyle = '#c6c6c6'; g.fillRect(0, y + RH - 1, X0, 1);
+    let cx = X0;
+    row.forEach((s, ci) => {
+      const w = cw[ci];
+      if (ri2 === 0) { g.fillStyle = '#ddebf7'; g.fillRect(cx, y, w, RH); }
+      if (ri2 === rows.length - 1) { g.fillStyle = '#f2f2f2'; g.fillRect(cx, y, w, RH); }
+      const bold = ri2 === 0 || ri2 === rows.length - 1;
+      const neg = s.startsWith('-');
+      if (ci < 2) T(s, cx + 5, y + RH / 2, F(12, bold), '#111'); else T(s, cx + w - 5, y + RH / 2, F(12, bold), neg ? '#c00000' : '#111', 'right');
+      cx += w;
+    });
+  });
+  // grid lines
+  g.fillStyle = '#d4d4d4';
+  for (let r = 0; r <= 19; r++) g.fillRect(X0, Y0 + r * RH + RH - 1, W - X0, 1);
+  x = X0; cw.forEach(w => { x += w; g.fillRect(x - 1, Y0, 1, 19 * RH); });
+  g.fillStyle = '#c6c6c6'; g.fillRect(X0 - 1, 124, 1, 394);
+  // selection
+  let sx = X0; for (let i = 0; i < selCol; i++) sx += cw[i];
+  g.strokeStyle = '#217346'; g.lineWidth = 2; g.strokeRect(sx, Y0 + selRow * RH, cw[selCol] - 1, RH - 1);
+  g.fillStyle = '#217346'; g.fillRect(sx + cw[selCol] - 5, Y0 + selRow * RH + RH - 5, 5, 5);
+  // sheet tabs / status
+  g.fillStyle = '#f3f3f3'; g.fillRect(0, H - 22, W, 22); g.fillStyle = '#c8c8c8'; g.fillRect(0, H - 22, W, 1);
+  g.fillStyle = '#fff'; g.fillRect(34, H - 22, 64, 22); T('Sheet1', 66, H - 11, F(12, true), '#217346', 'center');
+  g.fillStyle = '#217346'; g.fillRect(34, H - 3, 64, 3);
+  T('Forecast', 130, H - 11, F(12), '#444', 'center'); T('Notes', 188, H - 11, F(12), '#444', 'center'); T('+', 226, H - 11, F(15), '#444', 'center');
+  T('Ready      100%', W - 12, H - 11, F(11), '#444', 'right');
+  return c;
+}
+function drawBoss() { if (!bossCv) bossCv = buildBoss(); ctx.imageSmoothingEnabled = false; ctx.drawImage(bossCv, 0, 0); }
+function toggleBoss() {
+  boss = !boss;
+  for (const k in keys) keys[k] = false;
+  mouseDown = false;
+  if (boss) {
+    if (state === 'play') state = 'pause';
+    if (ac && ac.state === 'running') ac.suspend();
+    document.title = 'Budget_Q4_Forecast.xlsx - Excel';
+    cv.style.cursor = 'default';
+  } else {
+    document.title = 'Hand Wash Craft';
+    cv.style.cursor = 'none';
+    if (ac && !muted) ac.resume();
+  }
+}
+
+/* ---------- Main loop ---------- */
+let last = performance.now();
+function frame(now) {
+  if (boss) { last = now; drawBoss(); requestAnimationFrame(frame); return; }
+  const dt = Math.min(0.05, (now - last) / 1000); last = now; t += dt;
+  if (state === 'play') update(dt);
+  updateFx(dt);
+  render();
+  const want = (state === 'play' || state === 'pause' || state === 'title') ? 'none' : 'default';
+  if (cv.style.cursor !== want) cv.style.cursor = want;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// tiny hook for testing
+window.__game = { get state() { return state; }, get score() { return score; }, get level() { return level; } };
+})();
+</script>
+</body>
+</html>
