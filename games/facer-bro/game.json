@@ -1,0 +1,9 @@
+{
+  "titel": "Facerne på broen",
+  "beskrivelse": "Gå over Dronning Louises Bro mod Nørrebro og undgå facerne. Brug jokeren \"Jeg har ikke tid\", før de får for mange penge ud af dig.",
+  "type": "action",
+  "tags": ["første person", "3d", "københavn", "undvige"],
+  "dato": "2026-12-10",
+  "start": "index.html",
+  "cover": "cover.svg"
+}

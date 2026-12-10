@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="UTF-8">
+<title>Dronning Louises Bro – gåtur</title>
+<style>
+  body { margin: 0; background: #07090c; color: #c9d1d3; font-family: system-ui, sans-serif;
+         display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; }
+  canvas { background: #000; border: 4px solid #000; max-width: 98vw; }
+  p { margin: 8px; color: #6c7a80; font-size: 14px; }
+</style>
+</head>
+<body>
+<canvas id="c" width="960" height="560"></canvas>
+<p>W/S eller ↑/↓: gå. ←/→: drej. A/D: sidelæns. M: lyd til/fra. Enter starter. I samtaler: tryk 1-4 eller klik.</p>
+<script>
+// mørk og naturalistisk gåtur over Dronning Louises Bro mod Nørrebro.
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+
+// ---------- Indstillinger ----------
+const MAP_W = 120, MAP_H = 14;
+// Rækker: 0 kyst | 1-3 vand | 4 brystværn | 5-8 gangbane | 9 brystværn | 10-12 vand | 13 kyst
+const STRIP = 2;
+const NCOLS = W / STRIP;
+const FOV = 0.66;
+const WALK = 0.07;
+const TURN = 0.045;
+const HAUL_GOAL = 100;   // facerne vinder, når de tilsammen har indsamlet så mange kr.
+const FINE = 20;
+const COOLDOWN = 240;
+const START_TEMPO = 0.4, MAX_TEMPO = 1.5, RAMP_FRAMES = 5400;
+const JOKER_MAX = 3, JOKER_RECHARGE = 600;
+const FACER_COUNT = 12;
+const PARAPET_H = 0.4;
+const FOG = [11, 15, 20];          // #0b0f14
+const FG = '#c9d1d3';
+
+const FACER_TYPES = [
+  { name: 'Dyrene',     color: '#2c5a8a', speed: 0.038, sight: 6, texts: ['Har du et øjeblik til dyrene?', 'Kun 99 kr. om måneden!'] },
+  { name: 'Tilmelding', color: '#8a5a2c', speed: 0.048, sight: 5, texts: ['Hej! Må jeg stjæle 2 minutter?', 'Det tager kun et øjeblik!'] },
+  { name: 'Sprinter',   color: '#5a3a6a', speed: 0.062, sight: 4, texts: ['Hey du! Ja, dig med tasken!', 'Kender du vores arbejde?'] },
+];
+
+// ---------- Tilstand ----------
+let state = 'start'; // start | play | dialog | won | lost
+let player, facers, haul, frame, message, dlg, jokers, jokerTimer;
+let map, lamps, tex, spriteTex;
+let optRects = [];
+const keys = {};
+const zbuf = new Array(NCOLS).fill(0);
+
+function makeCanvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+function tempo() { return START_TEMPO + (MAX_TEMPO - START_TEMPO) * Math.min(frame / RAMP_FRAMES, 1); }
+function rnd(a, b) { return a + Math.random() * (b - a); }
+
+// ---------- Lyd ----------
+let audio = null, muted = false;
+function startAudio() {
+  if (audio) return;
+  try {
+    const ac = new (window.AudioContext || window.webkitAudioContext)();
+    const buf = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
+    const d = buf.getChannelData(0); let last = 0;
+    for (let i = 0; i < d.length; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; d[i] = last * 3.5; }
+    const src = ac.createBufferSource(); src.buffer = buf; src.loop = true;
+    const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 500;
+    const g = ac.createGain(); g.gain.value = 0.15;
+    src.connect(f); f.connect(g); g.connect(ac.destination); src.start();
+    audio = { ac, g, noise: buf };
+  } catch (e) { audio = null; }
+}
+function footstep() {
+  if (!audio || muted) return;
+  const ac = audio.ac, s = ac.createBufferSource(); s.buffer = audio.noise;
+  const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 260;
+  const g = ac.createGain(); g.gain.setValueAtTime(0.18, ac.currentTime); g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.12);
+  s.connect(f); f.connect(g); g.connect(ac.destination); s.start(0, Math.random()); s.stop(ac.currentTime + 0.13);
+}
+
+// ---------- Teksturer ----------
+function makeGraniteTex() {
+  const c = makeCanvas(64, 64), g = c.getContext('2d');
+  g.fillStyle = '#4a4f55'; g.fillRect(0, 0, 64, 64);
+  for (let i = 0; i < 260; i++) { g.fillStyle = 'rgba(' + (Math.random() < 0.5 ? '255,255,255' : '0,0,0') + ',0.07)'; g.fillRect(Math.random() * 64, Math.random() * 64, 2, 2); }
+  g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(0, 31, 64, 2); g.fillRect(32, 0, 2, 32); g.fillRect(14, 32, 2, 32);
+  const m = g.createLinearGradient(0, 40, 0, 64); m.addColorStop(0, 'rgba(58,74,56,0)'); m.addColorStop(1, 'rgba(58,74,56,0.75)');
+  g.fillStyle = m; g.fillRect(0, 40, 64, 24);
+  return c;
+}
+function makeTreeTex() { // kystlinje: mørkt løv med uregelmæssig top
+  const c = makeCanvas(64, 64), g = c.getContext('2d');
+  let h = 20;
+  for (let x = 0; x < 64; x++) {
+    h += (Math.random() - 0.5) * 6; h = Math.max(6, Math.min(30, h));
+    g.fillStyle = '#16221a'; g.fillRect(x, h, 1, 64 - h);
+    for (let k = 0; k < 4; k++) { g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(x, h + Math.random() * 40, 1, 2); }
+  }
+  for (let i = 0; i < 6; i++) { g.fillStyle = 'rgba(224,184,102,0.55)'; g.fillRect(Math.random() * 62, 40 + Math.random() * 20, 2, 2); } // fjerne vinduer
+  return c;
+}
+function makeBuildingTex(lit) {
+  const c = makeCanvas(64, 64), g = c.getContext('2d');
+  g.fillStyle = '#25201f'; g.fillRect(0, 0, 64, 64);
+  g.fillStyle = 'rgba(0,0,0,0.25)'; for (let y = 0; y < 64; y += 8) g.fillRect(0, y, 64, 1);
+  for (let wy = 6; wy < 58; wy += 17) for (let wx = 6; wx < 58; wx += 17) {
+    g.fillStyle = '#12161a'; g.fillRect(wx, wy, 11, 12);
+    if (Math.random() < lit) { g.fillStyle = Math.random() < 0.5 ? '#c9a45a' : '#8a7440'; g.fillRect(wx + 1, wy + 1, 9, 10); }
+  }
+  return c;
+}
+function makeSpriteTex(color) {
+  const c = makeCanvas(64, 128), g = c.getContext('2d');
+  g.fillStyle = '#1b1c24'; g.fillRect(18, 86, 12, 40); g.fillRect(34, 86, 12, 40);
+  g.fillStyle = color; g.fillRect(12, 38, 40, 50); g.fillRect(4, 40, 10, 38); g.fillRect(50, 40, 10, 38);
+  g.fillStyle = '#aab2b6'; g.fillRect(22, 38, 20, 50);
+  g.fillStyle = color; g.fillRect(28, 46, 8, 8);
+  g.fillStyle = '#c9a77c'; g.beginPath(); g.arc(32, 24, 15, 0, 7); g.fill();
+  g.fillStyle = '#2a1f16'; g.beginPath(); g.arc(32, 18, 15, Math.PI, 2 * Math.PI); g.fill();
+  g.fillStyle = '#000'; g.fillRect(26, 24, 4, 4); g.fillRect(35, 24, 4, 4);
+  g.fillStyle = '#aab2b6'; g.fillRect(48, 64, 14, 18);
+  return c;
+}
+
+// ---------- Bane ----------
+function makeStreet() {
+  map = [];
+  for (let y = 0; y < MAP_H; y++) {
+    const row = new Array(MAP_W).fill(0);
+    for (let x = 0; x < MAP_W; x++) {
+      if (y === 0 || y === MAP_H - 1) row[x] = 1;          // kyst med træer
+      else if (y >= 1 && y <= 3 || y >= 10 && y <= 12) row[x] = 4; // vand
+      else if (y === 4 || y === 9) row[x] = 5;             // brystværn
+      else row[x] = 0;                                     // gangbane
+    }
+    row[0] = 2; row[MAP_W - 1] = 2;                        // byen i hver ende
+    map.push(row);
+  }
+  lamps = [];
+  for (let x = 8; x < MAP_W - 4; x += 10) lamps.push({ x: x + 0.5, y: 4.5 });
+  for (let x = 13; x < MAP_W - 4; x += 10) lamps.push({ x: x + 0.5, y: 9.5 });
+}
+
+function reset() {
+  makeStreet();
+  player = { x: 2.5, y: 6.5, a: 0, r: 0.25 };
+  haul = 0; jokers = JOKER_MAX; jokerTimer = 0; dlg = null; frame = 0; message = null;
+  facers = [];
+  for (let i = 0; i < FACER_COUNT; i++) {
+    const x = 14 + (i + Math.random()) * (MAP_W - 28) / FACER_COUNT, y = rnd(5.4, 8.6);
+    facers.push({ x, y, r: 0.25, type: FACER_TYPES[i % FACER_TYPES.length], cooldown: 0, won: 0,
+                  dir: Math.random() * 7, wander: 0, home: { x, y } });
+  }
+  tex = { granite: makeGraniteTex(), tree: makeTreeTex(), city: makeBuildingTex(0.25), norre: makeBuildingTex(0.7) };
+  spriteTex = FACER_TYPES.map(t => makeSpriteTex(t.color));
+}
+
+// ---------- Lys ----------
+function lightAt(x, y) {
+  let s = 0;
+  for (const l of lamps) {
+    const dx = x - l.x; if (dx > 9 || dx < -9) continue;
+    const dy = y - l.y; s += 1 / (1 + 0.5 * (dx * dx + dy * dy));
+  }
+  return Math.min(s, 1.3);
+}
+
+// ---------- Kollision ----------
+function isWall(x, y) {
+  const cx = Math.floor(x), cy = Math.floor(y);
+  if (cx < 0 || cy < 0 || cx >= MAP_W || cy >= MAP_H) return true;
+  return map[cy][cx] !== 0;
+}
+function blocked(x, y, r) { return isWall(x - r, y - r) || isWall(x + r, y - r) || isWall(x - r, y + r) || isWall(x + r, y + r); }
+function moveEntity(e, dx, dy) {
+  if (!blocked(e.x + dx, e.y, e.r)) e.x += dx;
+  if (!blocked(e.x, e.y + dy, e.r)) e.y += dy;
+}
+
+// ---------- Dialog ----------
+function openDialog(f) {
+  const t = f.type.texts;
+  dlg = { f, line: t[Math.floor(Math.random() * t.length)], msg: '', done: false };
+  state = 'dialog';
+}
+function choose(i) {
+  if (i === 0) {
+    if (jokers < 1) return;
+    jokers--;
+    dlg.msg = 'Du: "Jeg har ikke tid!" – og så er du væk, før facer\'en når at svare.';
+    dlg.done = true;
+  } else if (i === 1) {
+    if (Math.random() < 0.5) { dlg.msg = 'Facer\'en trækker på skuldrene og lader dig gå.'; dlg.done = true; }
+    else {
+      const g = gain(10);
+      dlg.line = 'Det kan du da ikke mene! Bare lige et øjeblik...';
+      dlg.msg = 'Det virkede ikke. Facer\'en får ' + g + ' kr. ud af at diskutere med dig.';
+      if (haul >= HAUL_GOAL) dlg.done = true;
+    }
+  } else if (i === 2) {
+    const g = gain(FINE);
+    dlg.msg = 'Du lytter i flere minutter, og facer\'en får ' + g + ' kr. Så får du lov at gå.'; dlg.done = true;
+  } else if (i === 3) {
+    const g = gain(30);
+    dlg.msg = 'Du giver et bidrag på ' + g + ' kr. Facer\'en jubler og giver dig et klistermærke.'; dlg.done = true;
+  }
+}
+function gain(a) { a = Math.min(a, HAUL_GOAL - haul); haul += a; dlg.f.won += a; return a; }
+function closeDialog() {
+  const f = dlg.f;
+  f.cooldown = COOLDOWN;
+  const d = Math.hypot(f.x - player.x, f.y - player.y) || 1;
+  moveEntity(f, (f.x - player.x) / d * 1.2, (f.y - player.y) / d * 1.2);
+  dlg = null;
+  state = haul >= HAUL_GOAL ? 'lost' : 'play';
+}
+function rechargeJoker() { if (jokers < JOKER_MAX && ++jokerTimer >= JOKER_RECHARGE) { jokers++; jokerTimer = 0; } }
+
+// ---------- Input ----------
+addEventListener('keydown', e => {
+  keys[e.key.toLowerCase()] = true;
+  if (['arrowup','arrowdown','arrowleft','arrowright',' '].includes(e.key.toLowerCase())) e.preventDefault();
+  if (e.key.toLowerCase() === 'm' && audio) { muted = !muted; audio.g.gain.value = muted ? 0 : 0.15; }
+  if (e.key === 'Enter' && (state === 'start' || state === 'won' || state === 'lost')) { reset(); state = 'play'; startAudio(); }
+  else if (state === 'dialog') {
+    if (dlg.done && e.key === 'Enter') closeDialog();
+    else if (!dlg.done && ['1', '2', '3', '4'].includes(e.key)) choose(Number(e.key) - 1);
+  }
+});
+addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+canvas.addEventListener('click', e => {
+  if (state !== 'dialog') return;
+  const r = canvas.getBoundingClientRect();
+  const x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height;
+  if (dlg.done) { closeDialog(); return; }
+  optRects.forEach((b, i) => { if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) choose(i); });
+});
+
+// ---------- Opdatering ----------
+let stepTimer = 0;
+function update() {
+  frame++;
+  rechargeJoker();
+  if (keys['arrowleft']) player.a -= TURN;
+  if (keys['arrowright']) player.a += TURN;
+  const dx = Math.cos(player.a), dy = Math.sin(player.a);
+  let mx = 0, my = 0;
+  if (keys['w'] || keys['arrowup']) { mx += dx; my += dy; }
+  if (keys['s'] || keys['arrowdown']) { mx -= dx; my -= dy; }
+  if (keys['d']) { mx -= dy; my += dx; }
+  if (keys['a']) { mx += dy; my -= dx; }
+  const len = Math.hypot(mx, my);
+  if (len > 0) {
+    moveEntity(player, mx / len * WALK, my / len * WALK);
+    if (++stepTimer >= 24) { stepTimer = 0; footstep(); }
+  }
+
+  for (const f of facers) {
+    if (f.cooldown > 0) f.cooldown--;
+    const d = Math.hypot(player.x - f.x, player.y - f.y) || 1;
+    let vx, vy;
+    if (f.cooldown === 0 && d < f.type.sight) {
+      vx = (player.x - f.x) / d * f.type.speed * tempo() * (1 + f.won * 0.012); vy = (player.y - f.y) / d * f.type.speed * tempo() * (1 + f.won * 0.012);
+    } else if (f.cooldown > 0 && d < 5) {
+      vx = (f.x - player.x) / d * 0.03; vy = (f.y - player.y) / d * 0.03;
+    } else {
+      if (--f.wander <= 0) { f.dir = Math.random() * 7; f.wander = 60 + Math.random() * 90; }
+      vx = Math.cos(f.dir) * 0.012 * tempo(); vy = Math.sin(f.dir) * 0.012 * tempo();
+      if (Math.hypot(f.x - f.home.x, f.y - f.home.y) > 1.5) f.dir = Math.atan2(f.home.y - f.y, f.home.x - f.x);
+    }
+    moveEntity(f, vx, vy);
+    if (f.cooldown === 0 && d < f.r + player.r + 0.25) { openDialog(f); return; }
+  }
+  if (message && --message.time <= 0) message = null;
+  if (player.x > MAP_W - 4) state = 'won';
+}
+
+// ---------- Tegning ----------
+const FLOOR_W = 160, FLOOR_H = 50;
+const floorCv = makeCanvas(FLOOR_W, FLOOR_H), floorCtx = floorCv.getContext('2d');
+const floorImg = floorCtx.createImageData(FLOOR_W, FLOOR_H);
+
+function drawSky() {
+  const g = ctx.createLinearGradient(0, 0, 0, H / 2);
+  g.addColorStop(0, '#0b0f14'); g.addColorStop(0.7, '#17202a'); g.addColorStop(1, '#2a3440');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H / 2);
+}
+
+function drawFloor(dirX, dirY, planeX, planeY) {
+  const FW = FLOOR_W, FH = FLOOR_H, d = floorImg.data;
+  for (let j = 0; j < FH; j++) {
+    const sy = H / 2 + (j + 0.5) * (H / 2 / FH);
+    const rowDist = 0.5 * H / (sy - H / 2);
+    const fog = Math.min(1, rowDist / 15);
+    for (let i = 0; i < FW; i++) {
+      const cx = 2 * (i + 0.5) / FW - 1;
+      const wx = player.x + rowDist * (dirX + planeX * cx), wy = player.y + rowDist * (dirY + planeY * cx);
+      const tx = Math.floor(wx), ty = Math.floor(wy);
+      const t = (tx < 0 || ty < 0 || tx >= MAP_W || ty >= MAP_H) ? 1 : map[ty][tx];
+      const L = lightAt(wx, wy);
+      let r, g, b;
+      if (t === 4) { // vand
+        const rip = 0.55 + 0.45 * Math.sin(wx * 5 + wy * 3 + frame * 0.04) * Math.sin(wy * 7 - frame * 0.03);
+        const l = L * rip * 1.3;
+        r = 7 + l * 150; g = 16 + l * 125; b = 17 + l * 70;
+      } else if (t === 5) { r = 60 + L * 80; g = 63 + L * 75; b = 68 + L * 60; }
+      else { // våd asfalt / brosten
+        const c = ((Math.floor(wx * 5) + Math.floor(wy * 5)) & 1) * 5;
+        r = 24 + c + L * 120; g = 26 + c + L * 100; b = 30 + c + L * 62;
+      }
+      r += (FOG[0] - r) * fog; g += (FOG[1] - g) * fog; b += (FOG[2] - b) * fog;
+      const k = (j * FW + i) * 4;
+      d[k] = r; d[k + 1] = g; d[k + 2] = b; d[k + 3] = 255;
+    }
+  }
+  floorCtx.putImageData(floorImg, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(floorCv, 0, H / 2, W, H / 2);
+}
+
+function fogAlpha(perp, x, y) {
+  return Math.max(0, Math.min(0.93, perp / 12 - 0.45 * lightAt(x, y)));
+}
+
+function drawScene() {
+  drawSky();
+  const dirX = Math.cos(player.a), dirY = Math.sin(player.a);
+  const planeX = -dirY * FOV, planeY = dirX * FOV;
+  drawFloor(dirX, dirY, planeX, planeY);
+
+  for (let col = 0; col < NCOLS; col++) {
+    const cx = 2 * col / NCOLS - 1;
+    const rdx = dirX + planeX * cx, rdy = dirY + planeY * cx;
+    let mapX = Math.floor(player.x), mapY = Math.floor(player.y);
+    const ddx = Math.abs(1 / (rdx || 1e-9)), ddy = Math.abs(1 / (rdy || 1e-9));
+    let stepX, stepY, sideX, sideY;
+    if (rdx < 0) { stepX = -1; sideX = (player.x - mapX) * ddx; } else { stepX = 1; sideX = (mapX + 1 - player.x) * ddx; }
+    if (rdy < 0) { stepY = -1; sideY = (player.y - mapY) * ddy; } else { stepY = 1; sideY = (mapY + 1 - player.y) * ddy; }
+    let side = 0, hit = 0, side0 = 0;
+    const lows = [];
+    for (let i = 0; i < 300; i++) {
+      if (sideX < sideY) { sideX += ddx; mapX += stepX; side = 0; } else { sideY += ddy; mapY += stepY; side = 1; }
+      if (mapX < 0 || mapY < 0 || mapX >= MAP_W || mapY >= MAP_H) { hit = -1; break; }
+      const t = map[mapY][mapX];
+      if (t === 5) {
+        const perp = side === 0 ? sideX - ddx : sideY - ddy;
+        lows.push({ perp, side, mapX, mapY });
+      } else if (t === 1 || t === 2) { hit = t; side0 = side; break; }
+    }
+    const wallU = (perp, sd) => {
+      let u = sd === 0 ? player.y + perp * rdy : player.x + perp * rdx;
+      u -= Math.floor(u);
+      if ((sd === 0 && rdx < 0) || (sd === 1 && rdy > 0)) u = 1 - u;
+      return u;
+    };
+    if (hit > 0) {
+      const perp = side0 === 0 ? sideX - ddx : sideY - ddy;
+      const lineH = H / Math.max(perp, 0.05), top = H / 2 - lineH / 2;
+      const t = hit === 1 ? tex.tree : (mapX === 0 ? tex.city : tex.norre);
+      ctx.drawImage(t, Math.floor(wallU(perp, side0) * 63), 0, 1, 64, col * STRIP, top, STRIP, lineH);
+      const wx = player.x + perp * rdx, wy = player.y + perp * rdy;
+      const a = hit === 2 && mapX > 0 ? Math.min(0.5, perp / 60) : fogAlpha(perp, wx, wy);
+      ctx.fillStyle = 'rgba(' + FOG[0] + ',' + FOG[1] + ',' + FOG[2] + ',' + a + ')';
+      ctx.fillRect(col * STRIP, top, STRIP, lineH);
+      zbuf[col] = perp;
+    } else zbuf[col] = 1e9;
+
+    // lave brystværn: fjerneste først
+    for (let k = lows.length - 1; k >= 0; k--) {
+      const l = lows[k];
+      const lineH = H / Math.max(l.perp, 0.05);
+      const h = lineH * PARAPET_H, y0 = H / 2 + lineH / 2 - h;
+      ctx.drawImage(tex.granite, Math.floor(wallU(l.perp, l.side) * 63), 0, 1, 64, col * STRIP, y0, STRIP, h);
+      ctx.fillStyle = 'rgba(200,210,215,0.18)'; ctx.fillRect(col * STRIP, y0, STRIP, Math.max(1, h * 0.06));
+      const wx = player.x + l.perp * rdx, wy = player.y + l.perp * rdy;
+      ctx.fillStyle = 'rgba(' + FOG[0] + ',' + FOG[1] + ',' + FOG[2] + ',' + (fogAlpha(l.perp, wx, wy) + (l.side ? 0.1 : 0)) + ')';
+      ctx.fillRect(col * STRIP, y0, STRIP, h);
+    }
+  }
+
+  // sprites: facere og lamper, længst væk først
+  const invDet = 1 / (planeX * dirY - dirX * planeY);
+  const list = [];
+  for (const f of facers) list.push({ kind: 'f', o: f });
+  for (const l of lamps) list.push({ kind: 'l', o: l });
+  for (const s of list) {
+    const sx = s.o.x - player.x, sy = s.o.y - player.y;
+    s.tx = invDet * (dirY * sx - dirX * sy);
+    s.ty = invDet * (-planeY * sx + planeX * sy);
+  }
+  list.sort((a, b) => b.ty - a.ty);
+  for (const s of list) {
+    if (s.ty < 0.15 || s.ty > 24) continue;
+    const screenX = W / 2 * (1 + s.tx / s.ty);
+    const wallH = H / s.ty, floorY = H / 2 + wallH / 2;
+    const fade = Math.max(0.12, 1 - s.ty / 16);
+    if (s.kind === 'f') {
+      const h = wallH * 0.8, w = h * 0.5, y0 = floorY - h, x0 = Math.floor(screenX - w / 2);
+      const t = spriteTex[FACER_TYPES.indexOf(s.o.type)];
+      ctx.globalAlpha = fade;
+      for (let x = x0; x < x0 + w; x += STRIP) {
+        const col = Math.floor(x / STRIP);
+        if (col < 0 || col >= NCOLS || s.ty >= zbuf[col]) continue;
+        ctx.drawImage(t, Math.min(63, Math.floor((x - x0) / w * 64)), 0, 1, 128, x, y0, STRIP, h);
+      }
+      ctx.globalAlpha = 1;
+    } else {
+      const col = Math.floor(screenX / STRIP);
+      if (col < -40 || col >= NCOLS + 40) continue;
+      if (col >= 0 && col < NCOLS && s.ty >= zbuf[col]) continue;
+      const headY = floorY - 1.7 * wallH, pw = Math.max(2, wallH * 0.05);
+      ctx.globalAlpha = Math.max(0.3, fade);
+      ctx.fillStyle = '#15181c'; ctx.fillRect(screenX - pw / 2, headY, pw, floorY - headY);
+      ctx.fillStyle = '#e0b866'; ctx.fillRect(screenX - wallH * 0.07, headY - wallH * 0.12, wallH * 0.14, wallH * 0.2);
+      ctx.globalAlpha = 1;
+      const gl = ctx.createRadialGradient(screenX, headY, 0, screenX, headY, wallH * 1.4);
+      const ga = 0.45 * Math.max(0, 1 - s.ty / 22) * (0.92 + 0.08 * Math.sin(frame * 0.07 + s.o.x));
+      gl.addColorStop(0, 'rgba(224,184,102,' + ga + ')'); gl.addColorStop(1, 'rgba(224,184,102,0)');
+      ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = gl;
+      ctx.fillRect(screenX - wallH * 1.4, headY - wallH * 1.4, wallH * 2.8, wallH * 2.8);
+      ctx.globalCompositeOperation = 'source-over';
+    }
+  }
+
+  // blød vignet
+  const v = ctx.createRadialGradient(W / 2, H / 2, H * 0.35, W / 2, H / 2, H * 0.85);
+  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.55)');
+  ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
+}
+
+function drawJoker(x, y) {
+  ctx.fillStyle = FG; ctx.font = '16px system-ui'; ctx.textAlign = 'left';
+  ctx.fillText('Joker:', x, y + 13);
+  for (let i = 0; i < JOKER_MAX; i++) {
+    const bx = x + 62 + i * 28;
+    ctx.fillStyle = i < jokers ? '#c9a45a' : '#2a3036'; ctx.fillRect(bx, y, 22, 16);
+    if (i === jokers) { ctx.fillStyle = '#7a6638'; ctx.fillRect(bx, y, 22 * jokerTimer / JOKER_RECHARGE, 16); }
+  }
+  if (jokers < JOKER_MAX) { ctx.fillStyle = '#6c7a80'; ctx.font = '13px system-ui'; ctx.fillText('lader op...', x + 62 + JOKER_MAX * 28 + 4, y + 13); }
+}
+
+function drawHud() {
+  // fremdrift langs broen
+  const bx = W / 2 - 150, by = 14, bw = 300;
+  ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(bx - 6, by - 6, bw + 12, 22);
+  ctx.fillStyle = '#2a3036'; ctx.fillRect(bx, by + 4, bw, 2);
+  ctx.fillStyle = '#c9a45a'; ctx.fillRect(bx, by + 4, bw * Math.min(1, player.x / (MAP_W - 4)), 2);
+  ctx.fillStyle = '#9fb0b5'; ctx.beginPath(); ctx.arc(bx + bw * Math.min(1, player.x / (MAP_W - 4)), by + 5, 4, 0, 7); ctx.fill();
+  ctx.fillStyle = '#6c7a80'; ctx.font = '11px system-ui'; ctx.textAlign = 'left'; ctx.fillText('Indre by', bx - 2, by + 24);
+  ctx.textAlign = 'right'; ctx.fillText('Nørrebro', bx + bw + 2, by + 24); ctx.textAlign = 'left';
+
+  ctx.fillStyle = 'rgba(0,0,0,0.65)'; ctx.fillRect(0, H - 34, W, 34);
+  ctx.fillStyle = FG; ctx.font = '16px system-ui';
+  ctx.fillText('Facerne: ' + haul + ' / ' + HAUL_GOAL + ' kr.', 12, H - 12);
+  ctx.fillText('Til Nørrebro: ' + Math.max(0, Math.round((MAP_W - 4 - player.x) * 1.5)) + ' m', 200, H - 12);
+  drawJoker(560, H - 26);
+  ctx.fillStyle = FG; ctx.font = '16px system-ui';
+  ctx.fillText('Tempo: ' + Math.round(tempo() / START_TEMPO * 100) + ' %', 800, H - 12);
+}
+
+function bigAvatar(x, y, color, vest, label) {
+  ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x, y, 52, 0, 7); ctx.fill();
+  ctx.strokeStyle = '#000'; ctx.lineWidth = 3; ctx.stroke();
+  ctx.fillStyle = vest ? '#aab2b6' : '#c9a77c'; ctx.beginPath(); ctx.arc(x, y, 32, 0, 7); ctx.fill();
+  ctx.fillStyle = '#000';
+  ctx.beginPath(); ctx.arc(x - 11, y - 6, 4, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.arc(x + 11, y - 6, 4, 0, 7); ctx.fill();
+  ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(x, y + 4, 12, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+  ctx.fillStyle = FG; ctx.font = 'bold 16px system-ui'; ctx.textAlign = 'center';
+  ctx.fillText(label, x, y + 82); ctx.textAlign = 'left';
+}
+
+function drawDialog() {
+  ctx.fillStyle = 'rgba(0,0,0,0.75)'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#10161b'; ctx.fillRect(70, 40, W - 140, H - 80);
+  ctx.strokeStyle = '#3a4650'; ctx.lineWidth = 2; ctx.strokeRect(70, 40, W - 140, H - 80);
+  bigAvatar(180, 140, '#3a6a4a', false, 'Dig');
+  bigAvatar(W - 180, 140, dlg.f.type.color, true, 'Facer (' + dlg.f.type.name + ')');
+  ctx.font = '18px system-ui';
+  const t = '"' + dlg.line + '"';
+  const w = Math.min(ctx.measureText(t).width + 30, 440), bx = W / 2 - w / 2;
+  ctx.fillStyle = '#c9d1d3'; ctx.fillRect(bx, 100, w, 50);
+  ctx.fillStyle = '#0b0f14'; ctx.textAlign = 'center'; ctx.fillText(t, bx + w / 2, 131, w - 20); ctx.textAlign = 'left';
+
+  optRects = [];
+  if (dlg.msg) { ctx.fillStyle = '#c9a45a'; ctx.font = '17px system-ui'; ctx.textAlign = 'center'; ctx.fillText(dlg.msg, W / 2, 245, W - 220); ctx.textAlign = 'left'; }
+  if (dlg.done) {
+    ctx.fillStyle = FG; ctx.font = 'bold 18px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText('Facerne har indsamlet: ' + haul + ' / ' + HAUL_GOAL + ' kr.', W / 2, 320);
+    ctx.fillText('Tryk Enter eller klik for at fortsætte', W / 2, 355); ctx.textAlign = 'left';
+    return;
+  }
+  const opts = [
+    { label: '1. "Jeg har ikke tid!"  (joker, gratis)', enabled: jokers > 0 },
+    { label: '2. "Nej tak, jeg er ikke interesseret."  (50 % chance, ellers får han 10 kr.)', enabled: true },
+    { label: '3. "Okay, fortæl mig mere..."  (han får ' + FINE + ' kr.)', enabled: true },
+    { label: '4. Giv et bidrag  (han får 30 kr.)', enabled: true },
+  ];
+  opts.forEach((o, i) => {
+    const r = { x: 110, y: 265 + i * 46, w: W - 220, h: 38 };
+    optRects.push(r);
+    ctx.fillStyle = o.enabled ? '#1f2a33' : '#161a1e'; ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.fillStyle = o.enabled ? FG : '#5a646a'; ctx.font = '16px system-ui'; ctx.fillText(o.label, r.x + 14, r.y + 24);
+    if (i === 0 && !o.enabled) {
+      ctx.fillStyle = '#a0675f';
+      ctx.fillText('lader op... ' + Math.ceil((JOKER_RECHARGE - jokerTimer) / 60) + ' s', r.x + r.w - 140, r.y + 24);
+    }
+  });
+  drawJoker(110, 455);
+}
+
+function overlay(title, lines) {
+  ctx.fillStyle = 'rgba(5,8,11,0.82)'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = FG; ctx.textAlign = 'center';
+  ctx.font = 'bold 40px Georgia, serif'; ctx.fillText(title, W / 2, 160);
+  ctx.font = '19px system-ui';
+  lines.forEach((l, i) => ctx.fillText(l, W / 2, 215 + i * 29));
+  ctx.textAlign = 'left';
+}
+
+function loop() {
+  if (state === 'play') update();
+  drawScene();
+  drawHud();
+  if (state === 'dialog') { rechargeJoker(); drawDialog(); }
+  if (state === 'start') overlay('Dronning Louises Bro', [
+    'En sen aften. Du går fra indre by mod Nørrebro.',
+    'Vandet er sort, og gadelamperne er det eneste varme lys.',
+    '',
+    'Facerne står langs brystværnet. Når en fanger dig,',
+    'kan du bruge jokeren "Jeg har ikke tid" – men den skal lades op.',
+    'Hver gang en facer får penge ud af dig, kommer de i facernes pulje. Når den når 100 kr., har facerne vundet.',
+    '', 'W/S: gå   ←/→: drej   A/D: sidelæns   M: lyd',
+    '', 'Tryk Enter for at starte']);
+  if (state === 'won') overlay('Nørrebro', ['Du nåede over broen. Facerne fik ' + haul + ' kr. ud af dig.', '', 'Tryk Enter for at gå igen']);
+  if (state === 'lost') overlay('Turen sluttede her', ['Facerne har indsamlet ' + haul + ' kr. og vandt.', '', 'Tryk Enter for at prøve igen']);
+  requestAnimationFrame(loop);
+}
+reset();
+loop();
+</script>
+</body>
+</html>
