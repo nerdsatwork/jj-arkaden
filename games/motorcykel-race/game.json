@@ -1,0 +1,10 @@
+{
+  "titel": "Motorcykel-Race 3D",
+  "beskrivelse": "Kør motorcykel i 3D, undvig biler og sten, hop på ramper, fang droner og ram 3 postkasser for et ekstra liv. Dag bliver til nat undervejs.",
+  "type": "action",
+  "tags": ["3d", "racer", "motorcykel", "tastatur"],
+  "dato": "2026-12-10",
+  "forfatter": "Mikkel",
+  "url": "https://mni-ek.github.io/motorcykel-race/spil3d_camper.html",
+  "cover": "cover.svg"
+}
