@@ -881,8 +881,9 @@ function render() {
     L.push('SOAP    buy per level (start: 3 credits)');
     L.forEach((s, i) => txt(s, 270, 205 + i * 22, 13, i < 2 ? '#ffffff' : '#c8c8c8', 'left', false));
     txt('BEST: ' + hs, W / 2, 376, 20, '#ffd35c', 'center');
-    txt('H = top 10 highscores     T = trailer', W / 2, 398, 13, '#c8c8c8', 'center', false);
-    txt('SECRET AREA - CAN YOU FIND IT?', W / 2, 418, 14, '#c58cff', 'center', false);
+    txt('H = top 10 highscores', W / 2, 392, 13, '#c8c8c8', 'center', false);
+    drawTrailerBtn(true);
+    txt('SECRET AREA - CAN YOU FIND IT?', W / 2, 432, 14, '#c58cff', 'center', false);
     if (blink()) txt('Click or press ENTER to start', W / 2, 442, 20, '#ffffff', 'center');
   } else if (state === 'intro') {
     drawScene(0.55);
@@ -1142,22 +1143,39 @@ function render() {
       txt('+' + (100 * (1 + hellLoop)) + ' points   Score: ' + score, W / 2, 232, 16, '#ffe066', 'center', false);
       txt('Next: ' + HELL_LEVELS[(hellIdx + 1) % 3].name, W / 2, 268, 14, '#efe9d6', 'center', false);
       txt('...the bones are already growing back.', W / 2, 296, 12, '#a0a0a0', 'center', false);
-      if (blink()) txt('Click or press ENTER to continue', W / 2, 336, 16, '#ffffff', 'center');
+      if (blink()) txt('Click or press ENTER to continue', W / 2, 336, 16, '#ffffff', 'center', false);
     }
   }
   if (state === 'title') drawSponge();
+  if (state !== 'title' && state !== 'name' && state !== 'pay' && state !== 'job') drawTrailerBtn(false);
 }
 
-/* ---------- Trailer (T on the title screen, or after a while of doing nothing) ---------- */
+/* ---------- Trailer (red T button on every screen) ---------- */
 const TR_CUTS = [0, 4, 10, 14, 19, 24, 28], TR_END = 31;
 let tt = 0, idleT = 0, trSaved = null, trScene = -1;
-function startTrailer() {
-  trSaved = items; tt = 0; trScene = -1; soapActive = 0; state = 'trailer';
+const TR_BTN = { x: 296, y: H - 26, w: 214, h: 20 };
+function startTrailer() {   // works from every screen: the game is frozen meanwhile and comes back as it was
+  if (state === 'trailer' || state === 'name') return;
+  trSaved = { state: state === 'play' ? 'pause' : state, items, particles, floaters, soapActive, cafe, hell, x: sp.x, y: sp.y, px: prev.x, py: prev.y };
+  mouseDown = false; for (const k in keys) keys[k] = false;
+  tt = 0; trScene = -1; soapActive = 0; cafe = false; hell = false; state = 'trailer';
   const mk = (type, cx, cy) => { const T = TYPES[type]; return makeItem(type, Math.round(cx - T.cols * CS / 2), Math.round(cy - T.rows * CS / 2), 3); };
   items = [mk('plate', 190, 230), mk('pan', 400, 340), mk('pot', 610, 230)];
   particles = []; floaters = []; scrubbing = false; sp.x = W / 2; sp.y = 300;
 }
-function exitTrailer() { items = trSaved || []; trSaved = null; scrubbing = false; state = 'title'; idleT = 0; }
+function exitTrailer() {
+  const s = trSaved; trSaved = null; scrubbing = false; mouseDown = false; for (const k in keys) keys[k] = false;
+  if (s) { items = s.items; particles = s.particles; floaters = s.floaters; soapActive = s.soapActive; cafe = s.cafe; hell = s.hell; sp.x = s.x; sp.y = s.y; prev.x = s.px; prev.y = s.py; state = s.state; }
+  else { items = []; state = 'title'; }
+  idleT = 0;
+}
+function drawTrailerBtn(big) {
+  const b = TR_BTN, x = big ? W / 2 - 150 : b.x, y = big ? 398 : b.y, h = big ? 26 : b.h;
+  ctx.fillStyle = '#d62d20'; ctx.fillRect(x, y, h, h);
+  ctx.fillStyle = 'rgba(255,255,255,.3)'; ctx.fillRect(x, y, h, 3);
+  txt('T', x + h / 2, y + h / 2 + 1, big ? 20 : 15, '#ffffff', 'center');
+  txt('press this to see trailer', x + h + 8, y + h / 2 + 1, big ? 14 : 12, '#ff6b5a', 'left', false);
+}
 function trailerScene() { let s = 0; for (let i = 0; i < TR_CUTS.length; i++) if (tt >= TR_CUTS[i]) s = i; return s; }
 function trailerClean(force) {
   items.forEach((it, i) => {
@@ -1261,6 +1279,7 @@ cv.addEventListener('pointerdown', e => {
   const p = mpos(e); sp.x = clamp(p.x, 0, W); sp.y = clamp(p.y, HUD + 4, H);
   audio(); idleT = 0;
   if (state === 'trailer') { exitTrailer(); return; }
+  if (state === 'title' ? hit(p, { x: W / 2 - 150, y: 398, w: 330, h: 26 }) : (!['name', 'pay', 'job'].includes(state) && hit(p, TR_BTN))) { startTrailer(); return; }
   if ((state === 'play' || state === 'pause') && hit(p, QUIT_BTN)) { askQuit(); return; }
   mouseDown = true;
   try { cv.setPointerCapture(e.pointerId); } catch (_) {}
@@ -1294,7 +1313,7 @@ addEventListener('keydown', e => {
   if (boss) return;
   audio(); idleT = 0;
   if (state === 'trailer') { if (!e.repeat) exitTrailer(); return; }
-  if (state === 'title' && e.code === 'KeyT') { if (!e.repeat) startTrailer(); return; }
+  if (e.code === 'KeyT' && state !== 'name') { if (!e.repeat) startTrailer(); return; }
   if (state === 'name' && e.key !== 'Process') { if (!e.repeat || e.code === 'Backspace') nameKey(e); return; }
   if (e.repeat) return;
   keys[e.code] = true;
@@ -1466,8 +1485,6 @@ function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now; t += dt;
   if (state === 'play') update(dt);
   if (state === 'trailer') updateTrailer(dt);
-  else if (state === 'title') { idleT += dt; if (idleT > 25) startTrailer(); }
-  else idleT = 0;
   updateFx(dt);
   render();
   const want = (state === 'play' || state === 'pause' || state === 'title') ? 'none' : 'default';
