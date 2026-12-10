@@ -171,7 +171,8 @@ const sfx = {
 
 /* ---------- Storage ----------
    In the Arkaden hall (sandboxed iframe) localStorage does not work, so the hall's own message
-   protocol is used (the same one arkade.gem / arkade.hent use). Opened alone, localStorage is used. */
+   protocol is used (the same one arkade.gem / arkade.hent use). Opened alone, localStorage is used.
+   (Re-published to trigger a new hall build.) */
 const inHall = window.parent !== window;
 const store = {};
 const toHall = m => { if (inHall) window.parent.postMessage(Object.assign({ arkaden: 1 }, m), '*'); };
